@@ -516,6 +516,54 @@ it("should clamp floating popover and dock coordinates inside screen boundaries"
   assert.strictEqual(pos4.top, 10);
 });
 
+// 14. New Feature Tests: Show/Hide Review Popover & Attachment Card Positioning
+it("should define SHOW_REVIEW_POPOVERS storage key in constants", () => {
+  const defaults = require("../constants.js");
+  assert.strictEqual(defaults.STORAGE_KEYS.SHOW_REVIEW_POPOVERS, "jobfill_show_review_popovers");
+});
+
+it("should find visible upload trigger element for file inputs", () => {
+  const content = require("../content.js");
+  // Mock element hierarchy
+  const mockParent = {
+    getBoundingClientRect: () => ({ width: 200, height: 60 }),
+    querySelector: () => null,
+  };
+  const mockInput = {
+    id: "resume-upload",
+    parentElement: mockParent,
+    closest: (sel) => (sel.includes("dropzone") ? mockParent : null),
+  };
+
+  const trigger = content.jobfillFindVisibleUploadTrigger(mockInput);
+  assert.strictEqual(trigger, mockParent, "Should resolve visible container/dropzone for file input");
+});
+
+it("should position attachment card near upload button with correct placement", () => {
+  function computeAttachmentPosition(buttonRect, cardW, cardH, winW, winH, margin = 10) {
+    let top = buttonRect.bottom + margin;
+    let placement = "bottom";
+    if (top + cardH > winH - 10) {
+      top = buttonRect.top - cardH - margin;
+      placement = "top";
+    }
+    let left = buttonRect.left + buttonRect.width / 2 - cardW / 2;
+    left = Math.max(16, Math.min(winW - cardW - 16, left));
+    return { top: Math.round(top), left: Math.round(left), placement };
+  }
+
+  // Button near middle of page: should place bottom
+  const pos1 = computeAttachmentPosition({ left: 300, top: 400, bottom: 440, width: 160 }, 275, 120, 1920, 1080);
+  assert.strictEqual(pos1.placement, "bottom");
+  assert.strictEqual(pos1.top, 450);
+  assert.strictEqual(pos1.left, Math.round(300 + 80 - 275 / 2));
+
+  // Button near bottom of page: should flip to top
+  const pos2 = computeAttachmentPosition({ left: 300, top: 1000, bottom: 1040, width: 160 }, 275, 120, 1920, 1080);
+  assert.strictEqual(pos2.placement, "top");
+  assert.strictEqual(pos2.top, 1000 - 120 - 10);
+});
+
 console.log("==========================================");
 console.log(` Summary: ${passed}/${total} tests passed!`);
 console.log("==========================================");

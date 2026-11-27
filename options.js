@@ -11,6 +11,7 @@ const K = (typeof JOBFILL_DEFAULTS !== "undefined" && JOBFILL_DEFAULTS.STORAGE_K
   APPLICATIONS: "jobfill_applications",
   OVERWRITE_EXISTING: "jobfill_overwrite_existing",
   COVER_LETTERS: "jobfill_cover_letters",
+  SHOW_REVIEW_POPOVERS: "jobfill_show_review_popovers",
 };
 
 // DOM References
@@ -26,6 +27,7 @@ const testKeyBtn = document.getElementById("testKeyBtn");
 const keySpinner = document.getElementById("keySpinner");
 const keyStatus = document.getElementById("keyStatus");
 const overwriteExistingToggle = document.getElementById("overwriteExistingToggle");
+const showReviewPopoversToggle = document.getElementById("showReviewPopoversToggle");
 
 // Profile Elements
 const viewVisualBtn = document.getElementById("viewVisualBtn");
@@ -297,6 +299,7 @@ async function loadExisting() {
     K.APPLICATIONS,
     K.OVERWRITE_EXISTING,
     K.PROFILE_PHOTO,
+    K.SHOW_REVIEW_POPOVERS,
   ]);
 
   if (stored[K.API_KEY]) {
@@ -304,6 +307,9 @@ async function loadExisting() {
   }
 
   overwriteExistingToggle.checked = Boolean(stored[K.OVERWRITE_EXISTING]);
+  if (showReviewPopoversToggle) {
+    showReviewPopoversToggle.checked = stored[K.SHOW_REVIEW_POPOVERS] !== false;
+  }
 
   renderPhotoPreview(stored[K.PROFILE_PHOTO] || null);
 
@@ -382,6 +388,13 @@ overwriteExistingToggle.addEventListener("change", async () => {
   await chrome.storage.local.set({ [K.OVERWRITE_EXISTING]: overwriteExistingToggle.checked });
   showToast(overwriteExistingToggle.checked ? "Overwrite enabled" : "Overwrite disabled");
 });
+
+if (showReviewPopoversToggle) {
+  showReviewPopoversToggle.addEventListener("change", async () => {
+    await chrome.storage.local.set({ [K.SHOW_REVIEW_POPOVERS]: showReviewPopoversToggle.checked });
+    showToast(showReviewPopoversToggle.checked ? "Review popovers enabled" : "Review popovers hidden");
+  });
+}
 
 // ---------- Visual Profile Form Population & Sync ----------
 function populateVisualForm(profile) {

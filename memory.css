@@ -504,3 +504,35 @@ select:focus {
 .hidden {
   display: none !important;
 }
+
+@media (max-width: 600px) {
+  .container {
+    padding: 20px 14px 48px;
+  }
+
+  .test-input-row {
+    flex-direction: column;
+  }
+
+  .search-wrap {
+    min-width: 100%;
+  }
+
+  .toolbar-controls {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .card-top {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .toast {
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    text-align: center;
+  }
+}

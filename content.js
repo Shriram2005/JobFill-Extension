@@ -51,11 +51,16 @@ _global.jobfillRun = async function jobfillRun() {
       JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE,
       JOBFILL_DEFAULTS.STORAGE_KEYS.OVERWRITE_EXISTING,
       JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE_PHOTO,
+      JOBFILL_DEFAULTS.STORAGE_KEYS.SHOW_REVIEW_POPOVERS,
     ]);
 
     const profile = stored[JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE];
     const overwriteExisting = Boolean(stored[JOBFILL_DEFAULTS.STORAGE_KEYS.OVERWRITE_EXISTING]);
     const profilePhoto = stored[JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE_PHOTO];
+    const showReviewPopoversInitial = stored[JOBFILL_DEFAULTS.STORAGE_KEYS.SHOW_REVIEW_POPOVERS] !== false;
+    if (badge && typeof badge.setShowReviewPopovers === "function") {
+      badge.setShowReviewPopovers(showReviewPopoversInitial);
+    }
 
     if (!profile || typeof profile !== "object" || Object.keys(profile).length === 0) {
       badge.setStatus(
@@ -375,33 +380,35 @@ _global.jobfillRun = async function jobfillRun() {
         ? jobfillExtractJobContext()
         : "";
 
-    // Pass 3: Open-ended Written Answers (Gemini tailored responses)
+    // Pass 3: Open-ended Written Answers (Gemini tailored responses drafted concurrently)
     if (leftoverEssay.length > 0) {
-      for (const field of leftoverEssay) {
-        badge.setStatus(`Drafting answer: "${jobfillTruncate(field.label, 40)}"…`);
-        try {
-          const answer = await jobfillRequestWrittenAnswer(field, profile, jobContext);
-          const el = jobfillFindElement(field.id);
-          if (!answer || answer.includes(JOBFILL_DEFAULTS.NEEDS_INPUT_TOKEN)) {
-            jobfillMarkManual(field, "Needs your input — profile lacks this info.");
-            counts.manual++;
-          } else if (el) {
-            jobfillSnapshotField(el, field.matchType);
-            const success = jobfillFillField(field, answer);
-            if (success) {
-              jobfillMarkFilled(field, "ai");
-              counts.ai++;
-            } else {
-              jobfillMarkManual(field, "Could not set answer — check manually.");
+      badge.setStatus(`AI drafting ${leftoverEssay.length} answer(s) concurrently…`);
+      await Promise.all(
+        leftoverEssay.map(async (field) => {
+          try {
+            const answer = await jobfillRequestWrittenAnswer(field, profile, jobContext);
+            const el = jobfillFindElement(field.id);
+            if (!answer || answer.includes(JOBFILL_DEFAULTS.NEEDS_INPUT_TOKEN)) {
+              jobfillMarkManual(field, "Needs your input — profile lacks this info.");
               counts.manual++;
+            } else if (el) {
+              jobfillSnapshotField(el, field.matchType);
+              const success = jobfillFillField(field, answer);
+              if (success) {
+                jobfillMarkFilled(field, "ai");
+                counts.ai++;
+              } else {
+                jobfillMarkManual(field, "Could not set answer — check manually.");
+                counts.manual++;
+              }
             }
+          } catch (err) {
+            jobfillMarkManual(field, "AI drafting error — fill manually.");
+            counts.manual++;
+            console.error("JobFill writing error:", err);
           }
-        } catch (err) {
-          jobfillMarkManual(field, "AI drafting error — fill manually.");
-          counts.manual++;
-          console.error("JobFill writing error:", err);
-        }
-      }
+        })
+      );
     }
 
     // Pass 4: File Attachments (Profile Photos & Resumes)
@@ -549,6 +556,25 @@ function jobfillQuerySelectorAllDeep(selector, root = document) {
   return results;
 }
 
+function jobfillGetScanRoots() {
+  try {
+    const candidateRoots = Array.from(
+      document.querySelectorAll(
+        "form, [role='form'], main, [data-automation-id*='formFieldContainer'], [data-automation-id*='form'], .application-form, #application"
+      )
+    ).filter((el) => {
+      try {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      } catch (_) {
+        return false;
+      }
+    });
+    if (candidateRoots.length > 0) return candidateRoots;
+  } catch (_) {}
+  return [document.body || document.documentElement];
+}
+
 function jobfillScanFields() {
   const atsSelector = [
     "input",
@@ -567,7 +593,18 @@ function jobfillScanFields() {
     "div[data-uxi-element-id*='select']",
   ].join(", ");
 
-  const nodes = jobfillQuerySelectorAllDeep(atsSelector);
+  const scanRoots = jobfillGetScanRoots();
+  const seenNodes = new Set();
+  const nodes = [];
+  for (const root of scanRoots) {
+    const rootNodes = jobfillQuerySelectorAllDeep(atsSelector, root);
+    for (const n of rootNodes) {
+      if (!seenNodes.has(n)) {
+        seenNodes.add(n);
+        nodes.push(n);
+      }
+    }
+  }
   const fields = [];
   const radioGroups = new Map();
   let counter = 0;
@@ -942,7 +979,7 @@ function jobfillSelectOptionFromOpenPopup(targetValue) {
   try {
     const valStr = String(targetValue).trim().toLowerCase();
     const popup = document.querySelector(
-      "[role='listbox']:not([aria-hidden='true']), ul[data-automation-id*='menu'], .select__menu, div[data-uxi-element-id*='popup']"
+      "[role='listbox']:not([aria-hidden='true']), ul[data-automation-id*='menu'], .select__menu, div[data-uxi-element-id*='popup'], [data-radix-popper-content-wrapper]"
     );
     if (!popup) return false;
 
@@ -958,6 +995,45 @@ function jobfillSelectOptionFromOpenPopup(targetValue) {
     }
   } catch (_) {}
   return false;
+}
+
+function jobfillWaitForPopupAndSelect(targetValue, maxWaitMs = 600) {
+  if (jobfillSelectOptionFromOpenPopup(targetValue)) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    let resolved = false;
+    let observer = null;
+    const cleanup = (result) => {
+      if (resolved) return;
+      resolved = true;
+      clearTimeout(timer);
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      resolve(result);
+    };
+
+    observer = new MutationObserver(() => {
+      if (jobfillSelectOptionFromOpenPopup(targetValue)) {
+        cleanup(true);
+      }
+    });
+
+    const timer = setTimeout(() => {
+      cleanup(jobfillSelectOptionFromOpenPopup(targetValue));
+    }, maxWaitMs);
+
+    try {
+      observer.observe(document.body || document.documentElement, {
+        childList: true,
+        subtree: true,
+      });
+    } catch (_) {
+      cleanup(false);
+    }
+  });
 }
 
 function jobfillFillField(field, value) {
@@ -1012,10 +1088,8 @@ function jobfillFillField(field, value) {
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
     el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter" }));
 
-    // Check if an options popup list appeared (e.g. Workday searchbox popup, React-select menu)
-    setTimeout(() => {
-      jobfillSelectOptionFromOpenPopup(value);
-    }, 100);
+    // Check if an options popup list appeared (e.g. Workday searchbox popup, React-select menu, Radix)
+    jobfillWaitForPopupAndSelect(value);
 
     return true;
   }
@@ -1142,7 +1216,28 @@ function jobfillFillField(field, value) {
   }
 
   el.dispatchEvent(new Event("focus", { bubbles: true }));
-  el.dispatchEvent(new Event("input", { bubbles: true }));
+  try {
+    el.dispatchEvent(
+      new InputEvent("beforeinput", {
+        bubbles: true,
+        cancelable: true,
+        inputType: "insertText",
+        data: String(value),
+      })
+    );
+  } catch (_) {}
+  try {
+    el.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        cancelable: true,
+        inputType: "insertText",
+        data: String(value),
+      })
+    );
+  } catch (_) {
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   el.dispatchEvent(new Event("change", { bubbles: true }));
   el.dispatchEvent(new Event("blur", { bubbles: true }));
 
@@ -1181,6 +1276,36 @@ function jobfillFillFile(field, fileData) {
     console.error("JobFill file upload error:", err);
     return false;
   }
+}
+
+function jobfillFindVisibleUploadTrigger(fileInputEl) {
+  if (!fileInputEl) return null;
+  // 1. Check for label[for="id"]
+  if (fileInputEl.id) {
+    try {
+      const lbl = document.querySelector(`label[for="${CSS.escape(fileInputEl.id)}"]`);
+      if (lbl && lbl.getBoundingClientRect().height > 0) return lbl;
+    } catch (_) {}
+  }
+  // 2. Check closest label
+  const parentLabel = fileInputEl.closest("label");
+  if (parentLabel && parentLabel.getBoundingClientRect().height > 0) {
+    return parentLabel;
+  }
+  // 3. Check closest dropzone or upload container
+  const container = fileInputEl.closest(
+    "[data-automation-id*='upload'], [data-automation-id*='file'], [class*='upload'], [class*='dropzone'], [class*='file-picker'], [class*='attachment'], [role='button']"
+  );
+  if (container && container.getBoundingClientRect().height > 0) {
+    return container;
+  }
+  // 4. Check sibling button or parent element
+  if (fileInputEl.parentElement) {
+    const btn = fileInputEl.parentElement.querySelector("button, a, [role='button']");
+    if (btn && btn.getBoundingClientRect().height > 0) return btn;
+    if (fileInputEl.parentElement.getBoundingClientRect().height > 0) return fileInputEl.parentElement;
+  }
+  return fileInputEl;
 }
 
 function jobfillMarkFilled(field, source) {
@@ -1310,6 +1435,12 @@ function jobfillCreateBadge() {
             </div>
           </div>
           <div class="controls-group">
+            <button class="icon-btn" id="togglePopoversBtn" title="Hide in-field review popovers">
+              <svg id="popoverEyeIcon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
             <button class="icon-btn" id="minimizeBtn" title="Minimize toolbar">
               <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
@@ -1379,23 +1510,6 @@ function jobfillCreateBadge() {
         </button>
       </div>
 
-      <!-- Floating Attachment Card Prompt -->
-      <div class="attachment-card hidden" id="attachmentCard">
-        <div class="attach-head">
-          <div class="attach-icon" id="attachIcon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-          </div>
-          <div class="attach-meta">
-            <div class="attach-title" id="attachTitle">Attach Tailored Resume?</div>
-            <div class="attach-sub" id="attachSub">Senior Frontend Developer (resume.pdf)</div>
-          </div>
-        </div>
-        <div class="attach-actions">
-          <button class="btn" id="attachSkipBtn" style="width: auto;">Skip</button>
-          <button class="btn btn-accent" id="attachConfirmBtn" style="width: auto;">Attach File</button>
-        </div>
-      </div>
-
       <!-- Multi-step Stepper Banner -->
       <div class="stepper-banner hidden" id="stepperBanner">
         <div class="attach-icon" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.3); color: #34d399;">
@@ -1407,6 +1521,24 @@ function jobfillCreateBadge() {
         </div>
         <button class="btn btn-accent" id="stepperFillBtn" style="width: auto; padding: 4px 10px;">Fill Step</button>
         <button class="icon-btn" id="stepperCloseBtn" style="margin-left: 2px;">×</button>
+      </div>
+    </div>
+
+    <!-- Floating Attachment Card Prompt (Anchored near file upload button/dropzone) -->
+    <div class="attachment-card hidden" id="attachmentCard">
+      <div class="attachment-caret"></div>
+      <div class="attach-head">
+        <div class="attach-icon" id="attachIcon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        </div>
+        <div class="attach-meta">
+          <div class="attach-title" id="attachTitle">Attach Tailored Resume?</div>
+          <div class="attach-sub" id="attachSub">Senior Frontend Developer (resume.pdf)</div>
+        </div>
+      </div>
+      <div class="attach-actions">
+        <button class="btn" id="attachSkipBtn" style="width: auto;">Skip</button>
+        <button class="btn btn-accent" id="attachConfirmBtn" style="width: auto;">Attach File</button>
       </div>
     </div>
 
@@ -1490,6 +1622,8 @@ function jobfillCreateBadge() {
   const logAppBtn = shadow.getElementById("logAppBtn");
   const minimizeBtn = shadow.getElementById("minimizeBtn");
   const closeBtn = shadow.getElementById("closeBtn");
+  const togglePopoversBtn = shadow.getElementById("togglePopoversBtn");
+  const popoverEyeIcon = shadow.getElementById("popoverEyeIcon");
 
   const minimizedPill = shadow.getElementById("minimizedPill");
   const pillSummaryText = shadow.getElementById("pillSummaryText");
@@ -1534,6 +1668,8 @@ function jobfillCreateBadge() {
   let activeFields = [];
   let pendingEntries = {};
   let currentActiveFieldItem = null;
+  let currentActiveAttachmentTarget = null;
+  let showReviewPopovers = true;
   let toastTimer = null;
   let isMinimized = false;
 
@@ -1593,6 +1729,67 @@ function jobfillCreateBadge() {
     }
   }
 
+  // Reposition floating attachment card near upload button/dropzone
+  function positionAttachmentCard(cardEl, targetInputEl) {
+    if (!cardEl || !targetInputEl || !cardEl.isConnected) return;
+    const triggerEl = jobfillFindVisibleUploadTrigger(targetInputEl);
+    const rect = triggerEl.getBoundingClientRect();
+    const cardRect = cardEl.getBoundingClientRect();
+    const margin = 10;
+
+    let top = rect.bottom + margin;
+    let placement = "bottom";
+
+    if (top + cardRect.height > window.innerHeight - 10) {
+      top = rect.top - cardRect.height - margin;
+      placement = "top";
+    }
+
+    let left = rect.left + rect.width / 2 - cardRect.width / 2;
+    const maxLeft = window.innerWidth - cardRect.width - 16;
+    left = Math.max(16, Math.min(maxLeft, left));
+
+    cardEl.style.top = `${Math.round(top)}px`;
+    cardEl.style.left = `${Math.round(left)}px`;
+    cardEl.className = `attachment-card placement-${placement}`;
+
+    const caret = cardEl.querySelector(".attachment-caret");
+    if (caret) {
+      const caretLeft = Math.max(
+        16,
+        Math.min(cardRect.width - 24, rect.left + rect.width / 2 - left - 5)
+      );
+      caret.style.left = `${Math.round(caretLeft)}px`;
+    }
+  }
+
+  function updateEyeIconState(visible) {
+    if (!togglePopoversBtn || !popoverEyeIcon) return;
+    togglePopoversBtn.title = visible ? "Hide in-field review popovers" : "Show in-field review popovers";
+    togglePopoversBtn.style.color = visible ? "#71717a" : "#f59e0b";
+    popoverEyeIcon.innerHTML = visible
+      ? '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>'
+      : '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>';
+  }
+
+  if (togglePopoversBtn) {
+    togglePopoversBtn.addEventListener("click", async () => {
+      showReviewPopovers = !showReviewPopovers;
+      updateEyeIconState(showReviewPopovers);
+      if (!showReviewPopovers) {
+        hideFieldPopover();
+      }
+      try {
+        const key = JOBFILL_DEFAULTS.STORAGE_KEYS.SHOW_REVIEW_POPOVERS;
+        await chrome.storage.local.set({ [key]: showReviewPopovers });
+      } catch (_) {}
+      showToast(
+        showReviewPopovers ? "In-field review popups enabled" : "In-field review popups hidden",
+        showReviewPopovers ? "👁️" : "🙈"
+      );
+    });
+  }
+
   // Highlight pulse animation on field
   function pulseTargetElement(el) {
     if (!el) return;
@@ -1626,10 +1823,13 @@ function jobfillCreateBadge() {
     positionPopover(fieldPopover, item.el);
   }
 
-  // Window scroll/resize observer to keep in-field popover anchored
+  // Window scroll/resize observer to keep in-field popover and attachment card anchored
   const onViewportUpdate = () => {
     if (currentActiveFieldItem && currentActiveFieldItem.el && !fieldPopover.classList.contains("hidden")) {
       positionPopover(fieldPopover, currentActiveFieldItem.el);
+    }
+    if (currentActiveAttachmentTarget && !attachmentCard.classList.contains("hidden")) {
+      positionAttachmentCard(attachmentCard, currentActiveAttachmentTarget);
     }
   };
   window.addEventListener("scroll", onViewportUpdate, { passive: true });
@@ -1835,6 +2035,8 @@ function jobfillCreateBadge() {
 
   closeBtn.addEventListener("click", () => {
     hideFieldPopover();
+    attachmentCard.classList.add("hidden");
+    currentActiveAttachmentTarget = null;
     host.remove();
   });
 
@@ -2021,7 +2223,20 @@ function jobfillCreateBadge() {
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 1 0-16 0"/></svg>';
       attachConfirmBtn.textContent = "Attach Photo";
 
+      const el = jobfillFindElement(field.id);
+      currentActiveAttachmentTarget = el;
+      if (el) {
+        const trigger = jobfillFindVisibleUploadTrigger(el);
+        if (trigger && typeof trigger.scrollIntoView === "function") {
+          trigger.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        pulseTargetElement(trigger || el);
+      }
+
       attachmentCard.classList.remove("hidden");
+      if (el) {
+        positionAttachmentCard(attachmentCard, el);
+      }
 
       attachConfirmBtn.onclick = () => {
         const ok = jobfillFillFile(field, photo);
@@ -2035,10 +2250,12 @@ function jobfillCreateBadge() {
           showToast("Browser security blocked upload — please attach manually", "⚠");
         }
         attachmentCard.classList.add("hidden");
+        currentActiveAttachmentTarget = null;
       };
 
       attachSkipBtn.onclick = () => {
         attachmentCard.classList.add("hidden");
+        currentActiveAttachmentTarget = null;
         showToast("Photo upload skipped", "ℹ");
       };
     },
@@ -2050,7 +2267,20 @@ function jobfillCreateBadge() {
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
       attachConfirmBtn.textContent = "Attach Resume";
 
+      const el = jobfillFindElement(field.id);
+      currentActiveAttachmentTarget = el;
+      if (el) {
+        const trigger = jobfillFindVisibleUploadTrigger(el);
+        if (trigger && typeof trigger.scrollIntoView === "function") {
+          trigger.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        pulseTargetElement(trigger || el);
+      }
+
       attachmentCard.classList.remove("hidden");
+      if (el) {
+        positionAttachmentCard(attachmentCard, el);
+      }
 
       attachConfirmBtn.onclick = () => {
         const ok = jobfillFillFile(field, resume);
@@ -2064,10 +2294,12 @@ function jobfillCreateBadge() {
           showToast("Browser security blocked upload — please attach manually", "⚠");
         }
         attachmentCard.classList.add("hidden");
+        currentActiveAttachmentTarget = null;
       };
 
       attachSkipBtn.onclick = () => {
         attachmentCard.classList.add("hidden");
+        currentActiveAttachmentTarget = null;
         showToast("Resume upload skipped", "ℹ");
       };
     },
@@ -2087,7 +2319,13 @@ function jobfillCreateBadge() {
       };
     },
 
+    setShowReviewPopovers(val) {
+      showReviewPopovers = val !== false;
+      updateEyeIconState(showReviewPopovers);
+    },
+
     handleFieldFocus(el, field, source, reason) {
+      if (!showReviewPopovers) return;
       if (source === "manual") {
         const list = window._jobfillManualFields || [];
         const idx = list.findIndex((item) => item.el === el || item.field.id === field.id);
@@ -2404,5 +2642,6 @@ if (typeof module !== "undefined" && module.exports) {
     escapeHtml,
     jobfillNormalizeQuestion,
     jobfillIsSensitiveField,
+    jobfillFindVisibleUploadTrigger,
   };
 }

@@ -126,8 +126,8 @@
         </div>
 
         <div class="section-card">
-          <h3 class="card-title">Autofill Safety &amp; Overwrite Settings</h3>
-          <p class="field-desc">Control whether JobFill should replace existing form answers.</p>
+          <h3 class="card-title">Autofill Safety &amp; Review Settings</h3>
+          <p class="field-desc">Control whether JobFill should replace existing answers and how manual review helpers appear.</p>
           
           <div style="margin-top: 14px;">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500;">
@@ -136,6 +136,16 @@
             </label>
             <p class="field-desc" style="margin-top: 4px; margin-left: 24px;">
               When unchecked (default), JobFill leaves already-filled fields untouched and only fills blank fields.
+            </p>
+          </div>
+
+          <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));">
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500;">
+              <input type="checkbox" id="showReviewPopoversToggle" checked />
+              <span>Show floating popovers for remaining fields needing review</span>
+            </label>
+            <p class="field-desc" style="margin-top: 4px; margin-left: 24px;">
+              When enabled, a floating tooltip appears next to fields requiring manual input or review. When unchecked, fields are still outlined in orange but intrusive popups are suppressed.
             </p>
           </div>
         </div>
@@ -167,7 +177,7 @@
 
         <!-- Import Profile from Resume Section -->
         <div class="section-card" style="margin-bottom: 20px; border-color: rgba(59, 130, 246, 0.3);">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div class="import-banner-row">
             <div>
               <h3 class="card-title" style="color: #60a5fa;">Import Profile from Resume</h3>
               <p class="field-desc">Paste your resume text or upload to automatically extract and populate your profile.</p>
@@ -436,7 +446,7 @@
               <option value="Wishlist">Wishlist</option>
             </select>
           </div>
-          <div style="display: flex; gap: 8px;">
+          <div class="tracker-actions">
             <button id="exportAppsBtn" class="btn-subtle">Export (CSV)</button>
             <button id="addAppBtn" class="btn-solid">+ New Application</button>
           </div>

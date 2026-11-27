@@ -13,6 +13,7 @@ const memoryBtn = document.getElementById("memoryBtn");
 const trackerBtn = document.getElementById("trackerBtn");
 const memoryCountBadge = document.getElementById("memoryCountBadge");
 const popupOverwriteToggle = document.getElementById("popupOverwriteToggle");
+const popupShowPopoversToggle = document.getElementById("popupShowPopoversToggle");
 const unsupportedBanner = document.getElementById("unsupportedBanner");
 const unsupportedMsg = document.getElementById("unsupportedMsg");
 
@@ -68,6 +69,13 @@ function setupListeners() {
     const key = (typeof JOBFILL_DEFAULTS !== "undefined" && JOBFILL_DEFAULTS.STORAGE_KEYS?.OVERWRITE_EXISTING) || "jobfill_overwrite_existing";
     await chrome.storage.local.set({ [key]: popupOverwriteToggle.checked });
   });
+
+  if (popupShowPopoversToggle) {
+    popupShowPopoversToggle.addEventListener("change", async () => {
+      const key = (typeof JOBFILL_DEFAULTS !== "undefined" && JOBFILL_DEFAULTS.STORAGE_KEYS?.SHOW_REVIEW_POPOVERS) || "jobfill_show_review_popovers";
+      await chrome.storage.local.set({ [key]: popupShowPopoversToggle.checked });
+    });
+  }
 }
 
 async function inspectCurrentTab() {
@@ -154,6 +162,7 @@ async function checkReadiness() {
     RESUMES: "jobfill_resumes",
     USER_MEMORY: "jobfill_user_memory",
     OVERWRITE_EXISTING: "jobfill_overwrite_existing",
+    SHOW_REVIEW_POPOVERS: "jobfill_show_review_popovers",
   };
 
   const stored = await chrome.storage.local.get([
@@ -162,9 +171,13 @@ async function checkReadiness() {
     K.RESUMES,
     K.USER_MEMORY,
     K.OVERWRITE_EXISTING,
+    K.SHOW_REVIEW_POPOVERS,
   ]);
 
   popupOverwriteToggle.checked = Boolean(stored[K.OVERWRITE_EXISTING]);
+  if (popupShowPopoversToggle) {
+    popupShowPopoversToggle.checked = stored[K.SHOW_REVIEW_POPOVERS] !== false;
+  }
 
   let allReady = true;
 

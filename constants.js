@@ -32,6 +32,7 @@ var JOBFILL_DEFAULTS = {
     OVERWRITE_EXISTING: "jobfill_overwrite_existing", // Overwrite existing values toggle
     COVER_LETTERS: "jobfill_cover_letters", // Saved cover letters & answers
     PROFILE_PHOTO: "jobfill_profile_photo", // Candidate profile picture/avatar
+    SHOW_REVIEW_POPOVERS: "jobfill_show_review_popovers", // Toggle floating review popover visibility
   },
 
   MAX_LOG_ENTRIES: 200,
