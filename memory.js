@@ -502,35 +502,73 @@ async function handleImportMemory(e) {
   const file = e.target.files[0];
   if (!file) return;
 
+  if (file.size > 5 * 1024 * 1024) {
+    showToast("Import failed: File exceeds 5 MB limit");
+    importFileInput.value = "";
+    return;
+  }
+
   try {
     const text = await file.text();
     const imported = JSON.parse(text);
 
-    if (typeof imported !== "object" || imported === null) {
-      throw new Error("Invalid file format");
+    if (typeof imported !== "object" || imported === null || Array.isArray(imported)) {
+      throw new Error("Invalid file format — expected a JSON object of Q&A entries");
     }
 
     const data = await chrome.storage.local.get(STORAGE_KEY);
     const existing = data[STORAGE_KEY] || {};
-    let count = 0;
+    const previousSnapshot = JSON.parse(JSON.stringify(existing));
 
-    for (const [q, details] of Object.entries(imported)) {
-      if (typeof q === "string" && details && typeof details.answer === "string") {
-        existing[q] = {
-          answer: details.answer,
-          lastUsed: details.lastUsed || new Date().toISOString(),
-          timesUsed: details.timesUsed || 1,
-          source: details.source || "imported",
-        };
-        count++;
+    const sensitivePattern = /pass(word|code)?|ssn|social\s*security|\bpin\b|cvv|cvc|security\s*code|credit\s*card|debit\s*card|card\s*number|bank\s*account|routing\s*number|iban|driver'?s?\s*license|passport|secret/i;
+    let count = 0;
+    let skippedSensitive = 0;
+
+    for (const [rawQ, details] of Object.entries(imported)) {
+      if (typeof rawQ !== "string" || !details || typeof details.answer !== "string") continue;
+      if (sensitivePattern.test(rawQ)) {
+        skippedSensitive++;
+        continue;
       }
+      const q = rawQ.trim().slice(0, 200);
+      if (!q || !details.answer.trim()) continue;
+      existing[q] = {
+        answer: details.answer,
+        fieldType: details.fieldType || existing[q]?.fieldType || "text",
+        lastUsed: details.lastUsed || new Date().toISOString(),
+        timesUsed: details.timesUsed || 1,
+        source: details.source || "imported",
+      };
+      count++;
     }
 
-    await chrome.storage.local.set({ [STORAGE_KEY]: existing });
+    if (count === 0) {
+      throw new Error(skippedSensitive > 0 ? "Only sensitive fields found; none imported" : "No valid Q&A entries found");
+    }
+
+    const maxEntries = (typeof JOBFILL_DEFAULTS !== "undefined" && JOBFILL_DEFAULTS.MAX_MEMORY_ENTRIES) || 500;
+    let finalMemory = existing;
+    const entries = Object.entries(existing);
+    if (entries.length > maxEntries) {
+      entries.sort((a, b) => new Date(b[1].lastUsed || 0) - new Date(a[1].lastUsed || 0));
+      finalMemory = Object.fromEntries(entries.slice(0, maxEntries));
+    }
+
+    await chrome.storage.local.set({ [STORAGE_KEY]: finalMemory });
     await loadMemory();
-    showToast(`Imported ${count} answers`);
+    const msg = skippedSensitive > 0
+      ? `Imported ${count} answers (${skippedSensitive} sensitive skipped)`
+      : `Imported ${count} answers`;
+    showToast(msg, 6500, {
+      actionLabel: "Undo import",
+      onAction: async () => {
+        await chrome.storage.local.set({ [STORAGE_KEY]: previousSnapshot });
+        await loadMemory();
+        showToast("Import undone — previous answers restored");
+      },
+    });
   } catch (err) {
-    showToast("Import failed: " + err.message);
+    showToast("Import failed: " + err.message, 3500);
   } finally {
     importFileInput.value = "";
   }
@@ -567,9 +605,26 @@ function closeModal() {
   pendingModalAction = null;
 }
 
-function showToast(message, duration = 2200) {
+function showToast(message, duration = 2200, actionObj = null) {
   if (toastTimeout) clearTimeout(toastTimeout);
-  toast.textContent = message;
+  toast.innerHTML = "";
+  const span = document.createElement("span");
+  span.textContent = message;
+  toast.appendChild(span);
+
+  if (actionObj && actionObj.actionLabel && typeof actionObj.onAction === "function") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-undo-btn";
+    btn.textContent = actionObj.actionLabel;
+    btn.addEventListener("click", async () => {
+      clearTimeout(toastTimeout);
+      toast.classList.add("hidden");
+      await actionObj.onAction();
+    });
+    toast.appendChild(btn);
+  }
+
   toast.classList.remove("hidden");
   toastTimeout = setTimeout(() => {
     toast.classList.add("hidden");

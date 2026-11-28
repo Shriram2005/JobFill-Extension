@@ -33,7 +33,10 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
     return true;
   }
   if (message.action === "parseResumeToProfile") {
-    handleParseResumeToProfile(message.resumeText)
+    handleParseResumeToProfile({
+      resumeText: message.resumeText,
+      resumeFile: message.resumeFile,
+    })
       .then((extractedProfile) => sendResponse({ profile: extractedProfile }))
       .catch((err) => sendResponse({ error: sanitizeErrorMessage(err.message) }));
     return true;
@@ -112,7 +115,7 @@ async function getConfig() {
  * Executes a call to the Gemini API securely.
  * Sends the API key via the "x-goog-api-key" header to avoid exposing keys in URL query params.
  */
-async function callGemini({ model, system, userText, maxTokens, isJson = false }) {
+async function callGemini({ model, system, userText, parts, maxTokens, isJson = false, returnMeta = false }) {
   const { apiKey } = await getConfig();
   if (!apiKey) {
     throw new Error("No Gemini API key set. Open JobFill settings to configure your key.");
@@ -126,6 +129,8 @@ async function callGemini({ model, system, userText, maxTokens, isJson = false }
     generationConfig.responseMimeType = "application/json";
   }
 
+  const userParts = Array.isArray(parts) && parts.length > 0 ? parts : [{ text: userText }];
+
   const res = await fetch(url, {
     method: "POST",
     headers: {
@@ -134,7 +139,7 @@ async function callGemini({ model, system, userText, maxTokens, isJson = false }
     },
     body: JSON.stringify({
       system_instruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: userText }] }],
+      contents: [{ role: "user", parts: userParts }],
       generationConfig,
     }),
   });
@@ -145,8 +150,15 @@ async function callGemini({ model, system, userText, maxTokens, isJson = false }
   }
 
   const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  return text || "";
+  const candidate = data?.candidates?.[0];
+  const text = candidate?.content?.parts?.[0]?.text || "";
+  if (returnMeta) {
+    return {
+      text,
+      finishReason: candidate?.finishReason || "STOP",
+    };
+  }
+  return text;
 }
 
 function sanitizeErrorMessage(msg) {
@@ -406,41 +418,75 @@ async function handleGenerateCoverLetter({ mode, company, role, jobDescription, 
 }
 
 /**
- * Resume Parser: extracts structured profile JSON from raw resume text
+ * Resume Parser: extracts structured profile JSON from raw resume text or PDF file
  */
-async function handleParseResumeToProfile(resumeText) {
-  if (!resumeText || resumeText.trim().length < 50) {
-    throw new Error("Resume text is too short to extract profile details.");
+async function handleParseResumeToProfile(input) {
+  const resumeText = typeof input === "string" ? input : (input && input.resumeText) || "";
+  const resumeFile = typeof input === "object" && input ? input.resumeFile : null;
+  const hasFile = Boolean(resumeFile && resumeFile.data && resumeFile.mimeType);
+
+  if (!hasFile && (!resumeText || resumeText.trim().length < 50)) {
+    throw new Error("Please upload a resume file or paste at least 50 characters of resume text.");
   }
 
   const { writingModel } = await getConfig();
 
   const system = [
     "You are a resume parsing assistant.",
-    "Extract all candidate information from the provided resume text into a clean JSON structure matching this schema:",
+    "Extract all candidate information from the provided resume into a clean JSON structure matching this schema:",
     "{",
     '  "personal_info": { "name": "", "title": "", "email": "", "phone": "", "location": "", "linkedin": "", "github": "", "website": "" },',
     '  "summary": "",',
     '  "skills": { "core_competencies": ["..."], "technologies": ["..."] },',
     '  "experience": [ { "role": "", "company": "", "duration": "", "location": "", "key_achievements": ["..."], "technologies_used": ["..."] } ],',
     '  "education": [ { "institution": "", "degree": "", "duration": "", "grade": "", "field_of_study": "" } ],',
-    '  "projects": [ { "title": "", "description": "", "technologies": ["..."] } ]',
+    '  "projects": [ { "title": "", "description": "", "technologies": ["..."] } ],',
+    '  "stats": { "years_experience": "", "projects_completed": "" }',
     "}",
     "Rules:",
-    "- Extract only information explicitly mentioned in the text.",
+    "- Extract only information explicitly mentioned in the resume.",
     "- Leave unknown fields as empty string or empty array.",
     "- Output raw JSON only. No markdown fences, no explanatory text.",
   ].join("\n");
 
-  const raw = await callGemini({
+  const parts = [];
+  if (hasFile) {
+    parts.push({
+      inline_data: {
+        mime_type: resumeFile.mimeType,
+        data: resumeFile.data,
+      },
+    });
+    parts.push({
+      text: resumeText.trim()
+        ? `Parse the attached resume file and additional context:\n${resumeText.slice(0, 8000)}`
+        : "Parse the attached resume file into the requested JSON schema.",
+    });
+  } else {
+    parts.push({ text: resumeText.slice(0, 24000) });
+  }
+
+  const { text: raw, finishReason } = await callGemini({
     model: writingModel,
     system,
-    userText: resumeText.slice(0, 8000),
-    maxTokens: 2000,
+    parts,
+    maxTokens: 4096,
     isJson: true,
+    returnMeta: true,
   });
 
-  return jobfillParseJsonLoose(raw);
+  if (finishReason === "MAX_TOKENS") {
+    throw new Error(
+      "Resume extraction was truncated because the resume is very long. Try pasting key sections or using a model with higher output capacity."
+    );
+  }
+
+  const parsed = jobfillParseJsonLoose(raw, true);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
+    throw new Error("Could not extract structured fields from this resume. Please check the content and try again.");
+  }
+
+  return parsed;
 }
 
 async function handleTestApiKey() {
@@ -452,13 +498,16 @@ async function handleTestApiKey() {
   });
 }
 
-function jobfillParseJsonLoose(raw) {
+function jobfillParseJsonLoose(raw, throwOnError = false) {
   const match = String(raw).match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const trimmed = match ? match[1].trim() : String(raw).trim();
   try {
     return JSON.parse(trimmed);
   } catch (err) {
     console.error("JobFill: failed to parse model JSON:", trimmed);
+    if (throwOnError) {
+      throw new Error("AI returned invalid or incomplete JSON. Please try again.");
+    }
     return {};
   }
 }
@@ -766,5 +815,7 @@ if (typeof module !== "undefined" && module.exports) {
     validateFieldMapping,
     minimizeProfileForAI,
     sanitizeErrorMessage,
+    jobfillParseJsonLoose,
+    handleParseResumeToProfile,
   };
 }

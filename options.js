@@ -82,11 +82,23 @@ const profJobSource = document.getElementById("profJobSource");
 // Import from Resume Modal
 const openResumeImportBtn = document.getElementById("openResumeImportBtn");
 const resumeImportModal = document.getElementById("resumeImportModal");
+const importModalTitle = document.getElementById("importModalTitle");
 const closeImportModalBtn = document.getElementById("closeImportModalBtn");
 const cancelImportBtn = document.getElementById("cancelImportBtn");
 const startImportBtn = document.getElementById("startImportBtn");
 const importSpinner = document.getElementById("importSpinner");
 const rawResumeText = document.getElementById("rawResumeText");
+const importErrorBanner = document.getElementById("importErrorBanner");
+const importInputStep = document.getElementById("importInputStep");
+const resumeImportDropzone = document.getElementById("resumeImportDropzone");
+const resumeImportFile = document.getElementById("resumeImportFile");
+const importFileChip = document.getElementById("importFileChip");
+const importFileName = document.getElementById("importFileName");
+const clearImportFileBtn = document.getElementById("clearImportFileBtn");
+const importReviewStep = document.getElementById("importReviewStep");
+const importDiffList = document.getElementById("importDiffList");
+const backToImportInputBtn = document.getElementById("backToImportInputBtn");
+const confirmImportMergeBtn = document.getElementById("confirmImportMergeBtn");
 
 // Application Tracker Elements
 const totalAppsMetric = document.getElementById("totalAppsMetric");
@@ -543,20 +555,138 @@ resetDefaultBtn.addEventListener("click", async () => {
   }
 });
 
+function validateProfileSchema(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return { valid: false, error: "Profile JSON must be a JSON object." };
+  }
+  const knownKeys = ["personal_info", "summary", "skills", "experience", "education", "projects", "stats"];
+  const hasKnownKey = knownKeys.some((k) => Object.prototype.hasOwnProperty.call(obj, k));
+  if (!hasKnownKey) {
+    return {
+      valid: false,
+      error: "File does not look like a JobFill profile (missing personal_info, skills, experience, or education).",
+    };
+  }
+  if (obj.personal_info !== undefined && (typeof obj.personal_info !== "object" || Array.isArray(obj.personal_info) || obj.personal_info === null)) {
+    return { valid: false, error: "'personal_info' must be an object." };
+  }
+  return { valid: true };
+}
+
+function mergeExtractedProfile(current, extracted, selection) {
+  const next = JSON.parse(JSON.stringify(current || {}));
+
+  if (selection.personal_info && extracted.personal_info && typeof extracted.personal_info === "object") {
+    next.personal_info = { ...(next.personal_info || {}) };
+    for (const [key, val] of Object.entries(extracted.personal_info)) {
+      if (typeof val === "string" && val.trim() !== "") {
+        next.personal_info[key] = val.trim();
+      }
+    }
+  }
+
+  if (selection.summary && typeof extracted.summary === "string" && extracted.summary.trim() !== "") {
+    next.summary = extracted.summary.trim();
+  }
+
+  if (selection.skills && extracted.skills && typeof extracted.skills === "object") {
+    next.skills = next.skills || {};
+    if (Array.isArray(extracted.skills.technologies)) {
+      next.skills.technologies = Array.from(
+        new Set([...(next.skills.technologies || []), ...extracted.skills.technologies.filter(Boolean)])
+      );
+    }
+    if (Array.isArray(extracted.skills.core_competencies)) {
+      next.skills.core_competencies = Array.from(
+        new Set([...(next.skills.core_competencies || []), ...extracted.skills.core_competencies.filter(Boolean)])
+      );
+    }
+  }
+
+  const mergeArraySection = (key, mode, dedupeFn) => {
+    const incoming = Array.isArray(extracted[key]) ? extracted[key] : [];
+    if (incoming.length === 0) return;
+    if (mode === "replace" || !Array.isArray(next[key]) || next[key].length === 0) {
+      next[key] = incoming;
+    } else {
+      const existingKeys = new Set(next[key].map(dedupeFn));
+      const uniqueNew = incoming.filter((item) => !existingKeys.has(dedupeFn(item)));
+      next[key] = [...uniqueNew, ...next[key]];
+    }
+  };
+
+  if (selection.experience) {
+    mergeArraySection("experience", selection.experienceMode || "merge", (e) =>
+      `${(e.company || "").toLowerCase()}|${(e.role || "").toLowerCase()}|${(e.duration || "").toLowerCase()}`
+    );
+  }
+
+  if (selection.education) {
+    mergeArraySection("education", selection.educationMode || "merge", (ed) =>
+      `${(ed.institution || "").toLowerCase()}|${(ed.degree || "").toLowerCase()}`
+    );
+  }
+
+  if (selection.projects) {
+    mergeArraySection("projects", selection.projectsMode || "merge", (p) =>
+      `${(p.title || "").toLowerCase()}`
+    );
+  }
+
+  if (selection.stats && extracted.stats && typeof extracted.stats === "object") {
+    next.stats = { ...(next.stats || {}) };
+    for (const [key, val] of Object.entries(extracted.stats)) {
+      if (val !== undefined && val !== null && String(val).trim() !== "") {
+        next.stats[key] = String(val).trim();
+      }
+    }
+  }
+
+  return next;
+}
+
 profileFile.addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    setStatus(profileStatus, "File too large (max 2 MB)", "error");
+    showToast("Profile JSON exceeds 2 MB limit");
+    profileFile.value = "";
+    return;
+  }
   const reader = new FileReader();
   reader.onload = async (evt) => {
     try {
       const parsed = JSON.parse(evt.target.result);
+      const check = validateProfileSchema(parsed);
+      if (!check.valid) {
+        setStatus(profileStatus, check.error, "error");
+        showToast(check.error);
+        return;
+      }
+
+      const previousSnapshot = JSON.parse(JSON.stringify(currentProfile || {}));
       currentProfile = parsed;
       profileText.value = JSON.stringify(parsed, null, 2);
       populateVisualForm(parsed);
       await chrome.storage.local.set({ [K.PROFILE]: parsed });
-      showToast("Profile imported from file");
+      setStatus(profileStatus, "Imported ✓", "ok");
+      showToast("Profile imported from JSON ✓", {
+        actionLabel: "Undo import",
+        onAction: async () => {
+          currentProfile = previousSnapshot;
+          profileText.value = JSON.stringify(previousSnapshot, null, 2);
+          populateVisualForm(previousSnapshot);
+          await chrome.storage.local.set({ [K.PROFILE]: previousSnapshot });
+          setStatus(profileStatus, "Import undone", "");
+          showToast("Import undone — previous profile restored");
+        },
+      });
     } catch (err) {
-      alert("Invalid JSON file: " + err.message);
+      setStatus(profileStatus, "Invalid JSON: " + err.message, "error");
+      showToast("Invalid JSON file: " + err.message);
+    } finally {
+      profileFile.value = "";
     }
   };
   reader.readAsText(file);
@@ -564,18 +694,233 @@ profileFile.addEventListener("change", (e) => {
 
 // ---------- Import Profile from Resume Modal ----------
 function setupResumeImport() {
-  openResumeImportBtn.addEventListener("click", () => {
+  let pendingResumeFile = null; // { filename, mimeType, data }
+  let pendingExtractedProfile = null;
+
+  function showImportError(msg) {
+    if (!msg) {
+      importErrorBanner.classList.add("hidden");
+      importErrorBanner.textContent = "";
+      return;
+    }
+    importErrorBanner.textContent = msg;
+    importErrorBanner.classList.remove("hidden");
+  }
+
+  function resetImportModal() {
+    pendingResumeFile = null;
+    pendingExtractedProfile = null;
     rawResumeText.value = "";
+    resumeImportFile.value = "";
+    importFileChip.classList.add("hidden");
+    importDiffList.innerHTML = "";
+    showImportError("");
+    importModalTitle.textContent = "Import Profile from Resume";
+    importInputStep.classList.remove("hidden");
+    importReviewStep.classList.add("hidden");
+    backToImportInputBtn.classList.add("hidden");
+    startImportBtn.classList.remove("hidden");
+    confirmImportMergeBtn.classList.add("hidden");
+  }
+
+  function handleSelectedImportFile(file) {
+    showImportError("");
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showImportError("File is too large. Maximum supported size is 5 MB.");
+      return;
+    }
+
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    const isText = /^text\//i.test(file.type) || /\.(txt|md|text)$/i.test(file.name);
+
+    if (!isPdf && !isText) {
+      showImportError("Unsupported file type. Please upload a PDF, TXT, or MD file.");
+      return;
+    }
+
+    if (isText) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        pendingResumeFile = null;
+        importFileChip.classList.add("hidden");
+        rawResumeText.value = String(reader.result || "");
+      };
+      reader.onerror = () => showImportError("Failed to read text file.");
+      reader.readAsText(file);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+      pendingResumeFile = {
+        filename: file.name,
+        mimeType: "application/pdf",
+        data: base64,
+      };
+      importFileName.textContent = `${file.name} (${formatBytes(file.size)})`;
+      importFileChip.classList.remove("hidden");
+    };
+    reader.onerror = () => showImportError("Failed to read PDF file.");
+    reader.readAsDataURL(file);
+  }
+
+  openResumeImportBtn.addEventListener("click", () => {
+    resetImportModal();
     resumeImportModal.classList.remove("hidden");
   });
 
   closeImportModalBtn.addEventListener("click", () => resumeImportModal.classList.add("hidden"));
   cancelImportBtn.addEventListener("click", () => resumeImportModal.classList.add("hidden"));
 
+  resumeImportDropzone.addEventListener("click", () => resumeImportFile.click());
+  resumeImportFile.addEventListener("change", (e) => {
+    handleSelectedImportFile(e.target.files[0]);
+    resumeImportFile.value = "";
+  });
+
+  resumeImportDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    resumeImportDropzone.classList.add("dragover");
+  });
+  resumeImportDropzone.addEventListener("dragleave", () => {
+    resumeImportDropzone.classList.remove("dragover");
+  });
+  resumeImportDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    resumeImportDropzone.classList.remove("dragover");
+    handleSelectedImportFile(e.dataTransfer.files[0]);
+  });
+
+  clearImportFileBtn.addEventListener("click", () => {
+    pendingResumeFile = null;
+    importFileChip.classList.add("hidden");
+  });
+
+  backToImportInputBtn.addEventListener("click", () => {
+    showImportError("");
+    importModalTitle.textContent = "Import Profile from Resume";
+    importReviewStep.classList.add("hidden");
+    importInputStep.classList.remove("hidden");
+    backToImportInputBtn.classList.add("hidden");
+    confirmImportMergeBtn.classList.add("hidden");
+    startImportBtn.classList.remove("hidden");
+  });
+
+  function renderImportDiff(extracted) {
+    const cards = [];
+    const curPersonal = currentProfile.personal_info || {};
+    const extPersonal = extracted.personal_info || {};
+    const personalDiffs = Object.entries(extPersonal).filter(([, v]) => typeof v === "string" && v.trim() !== "");
+
+    if (personalDiffs.length > 0) {
+      const rowsHtml = personalDiffs
+        .map(([k, v]) => {
+          const oldVal = curPersonal[k] || "";
+          return `<div class="diff-row">
+            <span class="diff-key">${escapeHtml(k)}</span>
+            ${oldVal && oldVal !== v ? `<span class="diff-old">${escapeHtml(oldVal)}</span><span>→</span>` : ""}
+            <span class="diff-new">${escapeHtml(v)}</span>
+          </div>`;
+        })
+        .join("");
+      cards.push(`
+        <div class="diff-card">
+          <div class="diff-card-header">
+            <label class="diff-check-label">
+              <input type="checkbox" data-section="personal_info" checked />
+              <span>Personal Info (${personalDiffs.length} field${personalDiffs.length === 1 ? "" : "s"})</span>
+            </label>
+          </div>
+          <div class="diff-rows">${rowsHtml}</div>
+        </div>
+      `);
+    }
+
+    if (typeof extracted.summary === "string" && extracted.summary.trim() !== "") {
+      cards.push(`
+        <div class="diff-card">
+          <div class="diff-card-header">
+            <label class="diff-check-label">
+              <input type="checkbox" data-section="summary" checked />
+              <span>Professional Summary</span>
+            </label>
+          </div>
+          <div class="diff-rows">
+            <div class="diff-row"><span class="diff-new">${escapeHtml(extracted.summary.trim().slice(0, 220))}${extracted.summary.length > 220 ? "…" : ""}</span></div>
+          </div>
+        </div>
+      `);
+    }
+
+    const extTech = (extracted.skills && Array.isArray(extracted.skills.technologies) ? extracted.skills.technologies : []).filter(Boolean);
+    const extCore = (extracted.skills && Array.isArray(extracted.skills.core_competencies) ? extracted.skills.core_competencies : []).filter(Boolean);
+    if (extTech.length > 0 || extCore.length > 0) {
+      const existingTech = new Set((currentProfile.skills?.technologies || []).map((s) => s.toLowerCase()));
+      const existingCore = new Set((currentProfile.skills?.core_competencies || []).map((s) => s.toLowerCase()));
+      const allTags = [
+        ...extTech.map((s) => ({ s, isNew: !existingTech.has(s.toLowerCase()) })),
+        ...extCore.map((s) => ({ s, isNew: !existingCore.has(s.toLowerCase()) })),
+      ];
+      cards.push(`
+        <div class="diff-card">
+          <div class="diff-card-header">
+            <label class="diff-check-label">
+              <input type="checkbox" data-section="skills" checked />
+              <span>Skills (${allTags.filter((t) => t.isNew).length} new, ${allTags.length} total)</span>
+            </label>
+          </div>
+          <div>${allTags.slice(0, 18).map((t) => `<span class="diff-tag-new">${t.isNew ? "+ " : ""}${escapeHtml(t.s)}</span>`).join("")}${allTags.length > 18 ? `<span class="field-desc"> +${allTags.length - 18} more</span>` : ""}</div>
+        </div>
+      `);
+    }
+
+    const addArraySectionCard = (key, title, formatter) => {
+      const items = Array.isArray(extracted[key]) ? extracted[key] : [];
+      if (items.length === 0) return;
+      const existingCount = Array.isArray(currentProfile[key]) ? currentProfile[key].length : 0;
+      cards.push(`
+        <div class="diff-card">
+          <div class="diff-card-header">
+            <label class="diff-check-label">
+              <input type="checkbox" data-section="${key}" checked />
+              <span>${title} (${items.length} extracted)</span>
+            </label>
+            ${existingCount > 0 ? `
+              <select class="select-filter diff-mode-select" data-mode-for="${key}">
+                <option value="merge">Merge with existing (${existingCount})</option>
+                <option value="replace">Replace existing</option>
+              </select>
+            ` : ""}
+          </div>
+          <div class="diff-rows">
+            ${items.slice(0, 4).map((item) => `<div class="diff-row"><span class="diff-new">• ${escapeHtml(formatter(item))}</span></div>`).join("")}
+            ${items.length > 4 ? `<div class="field-desc">+ ${items.length - 4} more</div>` : ""}
+          </div>
+        </div>
+      `);
+    };
+
+    addArraySectionCard("experience", "Experience", (e) => `${e.role || "Role"} at ${e.company || "Company"}${e.duration ? ` (${e.duration})` : ""}`);
+    addArraySectionCard("education", "Education", (ed) => `${ed.degree || "Degree"} — ${ed.institution || "Institution"}`);
+    addArraySectionCard("projects", "Projects", (p) => p.title || "Project");
+
+    if (cards.length === 0) {
+      importDiffList.innerHTML = `<div class="field-desc">No non-empty fields were extracted. Go back and try pasting fuller resume text.</div>`;
+      confirmImportMergeBtn.disabled = true;
+    } else {
+      importDiffList.innerHTML = cards.join("");
+      confirmImportMergeBtn.disabled = false;
+    }
+  }
+
   startImportBtn.addEventListener("click", async () => {
+    showImportError("");
     const text = rawResumeText.value.trim();
-    if (text.length < 50) {
-      alert("Please paste at least 50 characters of resume text.");
+    if (!pendingResumeFile && text.length < 50) {
+      showImportError("Please upload a PDF/text resume or paste at least 50 characters of resume text.");
       return;
     }
 
@@ -586,54 +931,58 @@ function setupResumeImport() {
       const res = await chrome.runtime.sendMessage({
         action: "parseResumeToProfile",
         resumeText: text,
+        resumeFile: pendingResumeFile,
       });
 
       if (res && res.profile) {
-        const extracted = res.profile;
-        if (confirm("Resume extracted successfully! Merge details into your profile?")) {
-          // Merge personal info
-          currentProfile.personal_info = {
-            ...(currentProfile.personal_info || {}),
-            ...(extracted.personal_info || {}),
-          };
-          if (extracted.summary) currentProfile.summary = extracted.summary;
-          if (extracted.skills) {
-            currentProfile.skills = currentProfile.skills || {};
-            currentProfile.skills.technologies = Array.from(
-              new Set([
-                ...(currentProfile.skills.technologies || []),
-                ...(extracted.skills.technologies || []),
-              ])
-            );
-            currentProfile.skills.core_competencies = Array.from(
-              new Set([
-                ...(currentProfile.skills.core_competencies || []),
-                ...(extracted.skills.core_competencies || []),
-              ])
-            );
-          }
-          if (Array.isArray(extracted.experience) && extracted.experience.length > 0) {
-            currentProfile.experience = extracted.experience;
-          }
-          if (Array.isArray(extracted.education) && extracted.education.length > 0) {
-            currentProfile.education = extracted.education;
-          }
-
-          populateVisualForm(currentProfile);
-          profileText.value = JSON.stringify(currentProfile, null, 2);
-          await chrome.storage.local.set({ [K.PROFILE]: currentProfile });
-          resumeImportModal.classList.add("hidden");
-          showToast("Profile merged from resume ✓");
-        }
+        pendingExtractedProfile = res.profile;
+        renderImportDiff(pendingExtractedProfile);
+        importModalTitle.textContent = "Review Extracted Profile";
+        importInputStep.classList.add("hidden");
+        importReviewStep.classList.remove("hidden");
+        startImportBtn.classList.add("hidden");
+        backToImportInputBtn.classList.remove("hidden");
+        confirmImportMergeBtn.classList.remove("hidden");
       } else {
-        alert("Could not extract profile details: " + (res?.error || "Unknown error"));
+        showImportError("Could not extract profile details: " + (res?.error || "Unknown error"));
       }
     } catch (err) {
-      alert("Extraction error: " + err.message);
+      showImportError("Extraction error: " + err.message);
     } finally {
       startImportBtn.disabled = false;
       importSpinner.classList.add("hidden");
     }
+  });
+
+  confirmImportMergeBtn.addEventListener("click", async () => {
+    if (!pendingExtractedProfile) return;
+
+    const selection = { stats: true };
+    importDiffList.querySelectorAll("input[type='checkbox'][data-section]").forEach((chk) => {
+      selection[chk.getAttribute("data-section")] = chk.checked;
+    });
+    importDiffList.querySelectorAll("select[data-mode-for]").forEach((sel) => {
+      selection[`${sel.getAttribute("data-mode-for")}Mode`] = sel.value;
+    });
+
+    const previousSnapshot = JSON.parse(JSON.stringify(currentProfile || {}));
+    currentProfile = mergeExtractedProfile(currentProfile, pendingExtractedProfile, selection);
+
+    populateVisualForm(currentProfile);
+    profileText.value = JSON.stringify(currentProfile, null, 2);
+    await chrome.storage.local.set({ [K.PROFILE]: currentProfile });
+    resumeImportModal.classList.add("hidden");
+
+    showToast("Profile updated from resume ✓", {
+      actionLabel: "Undo import",
+      onAction: async () => {
+        currentProfile = previousSnapshot;
+        populateVisualForm(previousSnapshot);
+        profileText.value = JSON.stringify(previousSnapshot, null, 2);
+        await chrome.storage.local.set({ [K.PROFILE]: previousSnapshot });
+        showToast("Import undone — previous profile restored");
+      },
+    });
   });
 }
 
@@ -1087,13 +1436,32 @@ function setStatus(el, msg, type = "") {
   el.className = `inline-status ${type}`;
 }
 
-function showToast(msg) {
-  toast.textContent = msg;
+function showToast(msg, actionObj = null) {
+  toast.innerHTML = "";
+  const textSpan = document.createElement("span");
+  textSpan.textContent = msg;
+  toast.appendChild(textSpan);
+
+  let duration = 2500;
+  if (actionObj && actionObj.actionLabel && typeof actionObj.onAction === "function") {
+    duration = 6500;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-undo-btn";
+    btn.textContent = actionObj.actionLabel;
+    btn.addEventListener("click", async () => {
+      clearTimeout(toastTimer);
+      toast.classList.add("hidden");
+      await actionObj.onAction();
+    });
+    toast.appendChild(btn);
+  }
+
   toast.classList.remove("hidden");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toast.classList.add("hidden");
-  }, 2500);
+  }, duration);
 }
 
 function formatBytes(bytes) {

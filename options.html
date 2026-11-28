@@ -654,23 +654,56 @@
 
   <!-- Modal: Import from Resume -->
   <div class="modal-overlay hidden" id="resumeImportModal">
-    <div class="modal-content">
+    <div class="modal-content modal-lg">
       <div class="modal-header">
-        <span class="modal-title">Import Profile from Resume</span>
+        <span class="modal-title" id="importModalTitle">Import Profile from Resume</span>
         <button class="bar-close" id="closeImportModalBtn">×</button>
       </div>
       <div class="modal-body">
-        <p class="field-desc" style="margin-bottom: 12px;">
-          Paste your resume text below. Gemini will extract your contact info, summary, skills, experience, and education:
-        </p>
-        <textarea id="rawResumeText" rows="8" placeholder="Paste full resume text here..." style="width: 100%; background: var(--bg-input); border: 1px solid var(--border-subtle); color: var(--text-main); padding: 10px; border-radius: var(--radius-sm); font-size: 12px;"></textarea>
+        <div id="importErrorBanner" class="import-error-banner hidden"></div>
+
+        <!-- Step 1: Upload or Paste -->
+        <div id="importInputStep">
+          <div class="dropzone import-dropzone" id="resumeImportDropzone">
+            <input type="file" id="resumeImportFile" accept=".pdf,.txt,.md,application/pdf,text/plain" class="hidden" />
+            <div class="dropzone-inner">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <p>Drag &amp; drop a <strong>PDF</strong> or <strong>TXT/MD</strong> resume, or <span class="highlight">browse</span></p>
+              <span class="file-hint">Supports PDF (parsed natively by Gemini) and plain text up to 5 MB</span>
+            </div>
+          </div>
+
+          <div id="importFileChip" class="import-file-chip hidden">
+            <span id="importFileName" class="import-file-name">resume.pdf</span>
+            <button type="button" id="clearImportFileBtn" class="bar-close" title="Remove file">×</button>
+          </div>
+
+          <div class="import-or-divider"><span>or paste resume text</span></div>
+
+          <textarea id="rawResumeText" rows="6" placeholder="Paste full resume text here (or add extra notes if uploading a PDF)..." style="width: 100%; background: var(--bg-input); border: 1px solid var(--border-subtle); color: var(--text-main); padding: 10px; border-radius: var(--radius-sm); font-size: 12px;"></textarea>
+        </div>
+
+        <!-- Step 2: Interactive Review / Diff -->
+        <div id="importReviewStep" class="hidden">
+          <p class="field-desc" style="margin-bottom: 12px;">
+            Review extracted details before applying. Empty fields will <strong>never</strong> overwrite your existing data.
+          </p>
+          <div id="importDiffList" class="import-diff-list"></div>
+        </div>
       </div>
       <div class="modal-footer">
+        <button class="btn-subtle hidden" id="backToImportInputBtn">← Back</button>
+        <div style="flex: 1;"></div>
         <button class="btn-subtle" id="cancelImportBtn">Cancel</button>
         <button class="btn-solid" id="startImportBtn">
           <span class="spinner-sm hidden" id="importSpinner"></span>
           <span>Extract Profile</span>
         </button>
+        <button class="btn-solid hidden" id="confirmImportMergeBtn">Apply Selected Changes</button>
       </div>
     </div>
   </div>

@@ -564,6 +564,23 @@ it("should position attachment card near upload button with correct placement", 
   assert.strictEqual(pos2.top, 1000 - 120 - 10);
 });
 
+// 15. Resume & JSON Import Validation, Truncation Handling, and Non-Destructive Merge Tests
+it("should throw clear error on truncated/invalid JSON when throwOnError is true", () => {
+  assert.throws(
+    () => background.jobfillParseJsonLoose('{"personal_info": {"name": "Alex"', true),
+    /invalid or incomplete JSON/i
+  );
+  // Default loose mode still returns {} for non-throwing callers
+  assert.deepStrictEqual(background.jobfillParseJsonLoose('{"broken":', false), {});
+});
+
+it("should reject empty resume import input without file or sufficient text", async () => {
+  await assert.rejects(
+    () => background.handleParseResumeToProfile({ resumeText: "too short", resumeFile: null }),
+    /upload a resume file or paste at least 50 characters/i
+  );
+});
+
 console.log("==========================================");
 console.log(` Summary: ${passed}/${total} tests passed!`);
 console.log("==========================================");
