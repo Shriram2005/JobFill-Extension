@@ -30,25 +30,17 @@ const overwriteExistingToggle = document.getElementById("overwriteExistingToggle
 const showReviewPopoversToggle = document.getElementById("showReviewPopoversToggle");
 
 // Profile Elements
-const viewVisualBtn = document.getElementById("viewVisualBtn");
-const viewJsonBtn = document.getElementById("viewJsonBtn");
-const visualProfileView = document.getElementById("visualProfileView");
-const jsonProfileView = document.getElementById("jsonProfileView");
-const profileFile = document.getElementById("profileFile");
-const profileText = document.getElementById("profileText");
-const saveProfileBtn = document.getElementById("saveProfileBtn");
-const profileStatus = document.getElementById("profileStatus");
-const formatJsonBtn = document.getElementById("formatJsonBtn");
-const copyJsonBtn = document.getElementById("copyJsonBtn");
-const resetDefaultBtn = document.getElementById("resetDefaultBtn");
-
-// Visual Form Fields
 const profName = document.getElementById("profName");
 const profTitle = document.getElementById("profTitle");
 const profEmail = document.getElementById("profEmail");
 const profPhone = document.getElementById("profPhone");
 const profLocation = document.getElementById("profLocation");
 const profStatus = document.getElementById("profStatus");
+const profAddress = document.getElementById("profAddress");
+const profCity = document.getElementById("profCity");
+const profState = document.getElementById("profState");
+const profCountry = document.getElementById("profCountry");
+const profZip = document.getElementById("profZip");
 const profLinkedin = document.getElementById("profLinkedin");
 const profGithub = document.getElementById("profGithub");
 const profWebsite = document.getElementById("profWebsite");
@@ -58,7 +50,15 @@ const profExpYears = document.getElementById("profExpYears");
 const profProjects = document.getElementById("profProjects");
 const profTechSkills = document.getElementById("profTechSkills");
 const profCoreSkills = document.getElementById("profCoreSkills");
+const visualStructuredSummary = document.getElementById("visualStructuredSummary");
 const saveVisualProfileBtn = document.getElementById("saveVisualProfileBtn");
+const visualProfileStatus = document.getElementById("visualProfileStatus");
+const structuredItemModal = document.getElementById("structuredItemModal");
+const structuredModalTitle = document.getElementById("structuredModalTitle");
+const structuredModalBody = document.getElementById("structuredModalBody");
+const closeStructuredModalBtn = document.getElementById("closeStructuredModalBtn");
+const cancelStructuredBtn = document.getElementById("cancelStructuredBtn");
+const saveStructuredItemBtn = document.getElementById("saveStructuredItemBtn");
 // Photo Elements
 const photoFileInput = document.getElementById("photoFileInput");
 const uploadPhotoBtn = document.getElementById("uploadPhotoBtn");
@@ -173,13 +173,13 @@ let toastTimer = null;
 document.addEventListener("DOMContentLoaded", async () => {
   setupNavigation();
   setupEyeToggle();
-  setupProfileViewSwitch();
   setupPhotoUpload();
   setupResumeDropzone();
   setupPresetPills();
   setupTracker();
   setupWriter();
   setupResumeImport();
+  setupStructuredEditor();
   await loadExisting();
 });
 
@@ -210,25 +210,6 @@ function setupEyeToggle() {
     toggleKeyVisibility.innerHTML = isPass
       ? `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`
       : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
-  });
-}
-
-// ---------- Profile View Switcher ----------
-function setupProfileViewSwitch() {
-  viewVisualBtn.addEventListener("click", () => {
-    viewVisualBtn.classList.add("active");
-    viewJsonBtn.classList.remove("active");
-    visualProfileView.classList.remove("hidden");
-    jsonProfileView.classList.add("hidden");
-    syncJsonToVisual();
-  });
-
-  viewJsonBtn.addEventListener("click", () => {
-    viewJsonBtn.classList.add("active");
-    viewVisualBtn.classList.remove("active");
-    jsonProfileView.classList.remove("hidden");
-    visualProfileView.classList.add("hidden");
-    syncVisualToJson();
   });
 }
 
@@ -336,7 +317,6 @@ async function loadExisting() {
     }
   }
 
-  profileText.value = JSON.stringify(currentProfile, null, 2);
   populateVisualForm(currentProfile);
 
   mappingModelInput.value = stored[K.MAPPING_MODEL] || JOBFILL_DEFAULTS.MAPPING_MODEL;
@@ -409,6 +389,266 @@ if (showReviewPopoversToggle) {
 }
 
 // ---------- Visual Profile Form Population & Sync ----------
+let editingStructuredCtx = null; // { section: 'experience'|'education'|'projects', index: number | null }
+
+function renderStructuredSummary(profile) {
+  if (!visualStructuredSummary) return;
+
+  const sections = [
+    {
+      key: "experience",
+      title: "Experience",
+      addLabel: "+ Add Experience",
+      emptyText: "No experience added yet.",
+      format: (e) =>
+        `${escapeHtml(e.role || "Role")} at ${escapeHtml(e.company || "Company")}${e.duration ? ` (${escapeHtml(e.duration)})` : ""}`,
+    },
+    {
+      key: "education",
+      title: "Education",
+      addLabel: "+ Add Education",
+      emptyText: "No education added yet.",
+      format: (ed) =>
+        `${escapeHtml(ed.degree || "Degree")} — ${escapeHtml(ed.institution || "Institution")}${ed.duration ? ` (${escapeHtml(ed.duration)})` : ""}`,
+    },
+    {
+      key: "projects",
+      title: "Projects",
+      addLabel: "+ Add Project",
+      emptyText: "No projects added yet.",
+      format: (p) => escapeHtml(p.title || "Project"),
+    },
+  ];
+
+  visualStructuredSummary.innerHTML = sections
+    .map((sec) => {
+      const items = Array.isArray(profile[sec.key]) ? profile[sec.key] : [];
+      const rowsHtml =
+        items.length === 0
+          ? `<div class="field-desc" style="margin-bottom: 0;">${sec.emptyText}</div>`
+          : items
+              .map(
+                (item, idx) => `
+                  <div class="structured-item-row">
+                    <span class="structured-item-text">• ${sec.format(item)}</span>
+                    <div class="structured-item-actions">
+                      <button type="button" class="btn-subtle structured-edit-btn" data-section="${sec.key}" data-idx="${idx}">Edit</button>
+                      <button type="button" class="btn-subtle text-danger structured-delete-btn" data-section="${sec.key}" data-idx="${idx}">Delete</button>
+                    </div>
+                  </div>
+                `
+              )
+              .join("");
+
+      return `
+        <div class="structured-summary-group">
+          <div class="structured-group-header">
+            <span class="structured-summary-group-title">${sec.title} (${items.length})</span>
+            <button type="button" class="btn-subtle structured-add-btn" data-section="${sec.key}">${sec.addLabel}</button>
+          </div>
+          <div class="structured-items-list">${rowsHtml}</div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function openStructuredModal(section, index = null) {
+  editingStructuredCtx = { section, index };
+  const list = Array.isArray(currentProfile[section]) ? currentProfile[section] : [];
+  const item = index !== null && list[index] ? list[index] : {};
+  const isEdit = index !== null;
+
+  if (section === "experience") {
+    structuredModalTitle.textContent = isEdit ? "Edit Experience" : "Add Experience";
+    structuredModalBody.innerHTML = `
+      <div class="grid-2">
+        <div class="field">
+          <label for="stExpRole">Role / Job Title *</label>
+          <input type="text" id="stExpRole" value="${escapeHtml(item.role || "")}" placeholder="e.g. Senior Frontend Developer" />
+        </div>
+        <div class="field">
+          <label for="stExpCompany">Company *</label>
+          <input type="text" id="stExpCompany" value="${escapeHtml(item.company || "")}" placeholder="e.g. Apex Cloud Systems" />
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top: 12px;">
+        <div class="field">
+          <label for="stExpDuration">Duration</label>
+          <input type="text" id="stExpDuration" value="${escapeHtml(item.duration || "")}" placeholder="e.g. Jan 2023 - Present" />
+        </div>
+        <div class="field">
+          <label for="stExpLocation">Location</label>
+          <input type="text" id="stExpLocation" value="${escapeHtml(item.location || "")}" placeholder="e.g. San Francisco, CA (Remote)" />
+        </div>
+      </div>
+      <div class="field" style="margin-top: 12px;">
+        <label for="stExpTech">Technologies Used (comma separated)</label>
+        <input type="text" id="stExpTech" value="${escapeHtml((item.technologies_used || []).join(", "))}" placeholder="React, TypeScript, Node.js" />
+      </div>
+      <div class="field" style="margin-top: 12px;">
+        <label for="stExpAchievements">Key Achievements (one per line)</label>
+        <textarea id="stExpAchievements" rows="4" placeholder="Led a team of 4 engineers...">${escapeHtml((item.key_achievements || []).join("\n"))}</textarea>
+      </div>
+    `;
+  } else if (section === "education") {
+    structuredModalTitle.textContent = isEdit ? "Edit Education" : "Add Education";
+    structuredModalBody.innerHTML = `
+      <div class="field">
+        <label for="stEduDegree">Degree / Certificate *</label>
+        <input type="text" id="stEduDegree" value="${escapeHtml(item.degree || "")}" placeholder="e.g. B.S. in Computer Science" />
+      </div>
+      <div class="field" style="margin-top: 12px;">
+        <label for="stEduInstitution">Institution / University *</label>
+        <input type="text" id="stEduInstitution" value="${escapeHtml(item.institution || "")}" placeholder="e.g. University of California, Berkeley" />
+      </div>
+      <div class="grid-2" style="margin-top: 12px;">
+        <div class="field">
+          <label for="stEduDuration">Duration</label>
+          <input type="text" id="stEduDuration" value="${escapeHtml(item.duration || "")}" placeholder="e.g. 2017 - 2021" />
+        </div>
+        <div class="field">
+          <label for="stEduGrade">Grade / GPA</label>
+          <input type="text" id="stEduGrade" value="${escapeHtml(item.grade || "")}" placeholder="e.g. 3.8 GPA" />
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top: 12px;">
+        <div class="field">
+          <label for="stEduField">Field of Study</label>
+          <input type="text" id="stEduField" value="${escapeHtml(item.field_of_study || "")}" placeholder="e.g. Computer Science" />
+        </div>
+        <div class="field">
+          <label for="stEduLocation">Location</label>
+          <input type="text" id="stEduLocation" value="${escapeHtml(item.location || "")}" placeholder="e.g. Berkeley, CA" />
+        </div>
+      </div>
+    `;
+  } else if (section === "projects") {
+    structuredModalTitle.textContent = isEdit ? "Edit Project" : "Add Project";
+    structuredModalBody.innerHTML = `
+      <div class="field">
+        <label for="stProjTitle">Project Title *</label>
+        <input type="text" id="stProjTitle" value="${escapeHtml(item.title || "")}" placeholder="e.g. CloudMetrics — Monitoring Dashboard" />
+      </div>
+      <div class="field" style="margin-top: 12px;">
+        <label for="stProjLink">Project URL</label>
+        <input type="url" id="stProjLink" value="${escapeHtml(item.link || "")}" placeholder="https://github.com/..." />
+      </div>
+      <div class="field" style="margin-top: 12px;">
+        <label for="stProjTech">Technologies (comma separated)</label>
+        <input type="text" id="stProjTech" value="${escapeHtml((item.technologies || []).join(", "))}" placeholder="React, Go, Docker" />
+      </div>
+      <div class="field" style="margin-top: 12px;">
+        <label for="stProjDesc">Description</label>
+        <textarea id="stProjDesc" rows="3" placeholder="Brief description of what you built and its impact...">${escapeHtml(item.description || "")}</textarea>
+      </div>
+    `;
+  }
+
+  structuredItemModal.classList.remove("hidden");
+}
+
+function setupStructuredEditor() {
+  if (!visualStructuredSummary) return;
+
+  visualStructuredSummary.addEventListener("click", async (e) => {
+    const addBtn = e.target.closest(".structured-add-btn");
+    if (addBtn) {
+      openStructuredModal(addBtn.getAttribute("data-section"), null);
+      return;
+    }
+
+    const editBtn = e.target.closest(".structured-edit-btn");
+    if (editBtn) {
+      const section = editBtn.getAttribute("data-section");
+      const idx = Number(editBtn.getAttribute("data-idx"));
+      openStructuredModal(section, idx);
+      return;
+    }
+
+    const deleteBtn = e.target.closest(".structured-delete-btn");
+    if (deleteBtn) {
+      const section = deleteBtn.getAttribute("data-section");
+      const idx = Number(deleteBtn.getAttribute("data-idx"));
+      if (!confirm("Delete this entry from your profile?")) return;
+      if (Array.isArray(currentProfile[section])) {
+        currentProfile[section].splice(idx, 1);
+        await chrome.storage.local.set({ [K.PROFILE]: currentProfile });
+        renderStructuredSummary(currentProfile);
+        showToast("Entry removed");
+      }
+    }
+  });
+
+  closeStructuredModalBtn.addEventListener("click", () => structuredItemModal.classList.add("hidden"));
+  cancelStructuredBtn.addEventListener("click", () => structuredItemModal.classList.add("hidden"));
+
+  saveStructuredItemBtn.addEventListener("click", async () => {
+    if (!editingStructuredCtx) return;
+    const { section, index } = editingStructuredCtx;
+    let newItem = null;
+
+    if (section === "experience") {
+      const role = document.getElementById("stExpRole").value.trim();
+      const company = document.getElementById("stExpCompany").value.trim();
+      if (!role || !company) {
+        alert("Role and Company are required.");
+        return;
+      }
+      newItem = {
+        role,
+        company,
+        duration: document.getElementById("stExpDuration").value.trim(),
+        location: document.getElementById("stExpLocation").value.trim(),
+        technologies_used: document.getElementById("stExpTech").value.split(",").map((s) => s.trim()).filter(Boolean),
+        key_achievements: document.getElementById("stExpAchievements").value.split("\n").map((s) => s.trim()).filter(Boolean),
+      };
+    } else if (section === "education") {
+      const degree = document.getElementById("stEduDegree").value.trim();
+      const institution = document.getElementById("stEduInstitution").value.trim();
+      if (!degree || !institution) {
+        alert("Degree and Institution are required.");
+        return;
+      }
+      const existing = index !== null && Array.isArray(currentProfile.education) ? currentProfile.education[index] : null;
+      newItem = {
+        ...(existing || {}),
+        degree,
+        institution,
+        duration: document.getElementById("stEduDuration").value.trim(),
+        grade: document.getElementById("stEduGrade").value.trim(),
+        field_of_study: document.getElementById("stEduField").value.trim(),
+        location: document.getElementById("stEduLocation").value.trim(),
+      };
+    } else if (section === "projects") {
+      const title = document.getElementById("stProjTitle").value.trim();
+      if (!title) {
+        alert("Project Title is required.");
+        return;
+      }
+      newItem = {
+        title,
+        link: document.getElementById("stProjLink").value.trim(),
+        technologies: document.getElementById("stProjTech").value.split(",").map((s) => s.trim()).filter(Boolean),
+        description: document.getElementById("stProjDesc").value.trim(),
+      };
+    }
+
+    if (!newItem) return;
+    currentProfile[section] = Array.isArray(currentProfile[section]) ? currentProfile[section] : [];
+    if (index !== null && index >= 0 && index < currentProfile[section].length) {
+      currentProfile[section][index] = newItem;
+    } else {
+      currentProfile[section].unshift(newItem);
+    }
+
+    await chrome.storage.local.set({ [K.PROFILE]: currentProfile });
+    renderStructuredSummary(currentProfile);
+    structuredItemModal.classList.add("hidden");
+    showToast(index !== null ? "Entry updated ✓" : "Entry added ✓");
+  });
+}
+
 function populateVisualForm(profile) {
   const p = profile.personal_info || {};
   profName.value = p.name || "";
@@ -417,6 +657,11 @@ function populateVisualForm(profile) {
   profPhone.value = p.phone || "";
   profLocation.value = p.location || "";
   profStatus.value = p.status || "";
+  if (profAddress) profAddress.value = p.address || "";
+  if (profCity) profCity.value = p.city || "";
+  if (profState) profState.value = p.state || "";
+  if (profCountry) profCountry.value = p.country || "";
+  if (profZip) profZip.value = p.zip || "";
   profLinkedin.value = p.linkedin || "";
   profGithub.value = p.github || "";
   profWebsite.value = p.website || "";
@@ -443,9 +688,11 @@ function populateVisualForm(profile) {
   const skills = profile.skills || {};
   profTechSkills.value = (skills.technologies || []).join(", ");
   profCoreSkills.value = (skills.core_competencies || []).join(", ");
+
+  renderStructuredSummary(profile);
 }
 
-function syncVisualToJson() {
+function syncVisualFormToProfile() {
   currentProfile.personal_info = currentProfile.personal_info || {};
   currentProfile.personal_info.name = profName.value.trim();
   currentProfile.personal_info.title = profTitle.value.trim();
@@ -453,6 +700,11 @@ function syncVisualToJson() {
   currentProfile.personal_info.phone = profPhone.value.trim();
   currentProfile.personal_info.location = profLocation.value.trim();
   currentProfile.personal_info.status = profStatus.value.trim();
+  if (profAddress) currentProfile.personal_info.address = profAddress.value.trim();
+  if (profCity) currentProfile.personal_info.city = profCity.value.trim();
+  if (profState) currentProfile.personal_info.state = profState.value.trim();
+  if (profCountry) currentProfile.personal_info.country = profCountry.value.trim();
+  if (profZip) currentProfile.personal_info.zip = profZip.value.trim();
   currentProfile.personal_info.linkedin = profLinkedin.value.trim();
   currentProfile.personal_info.github = profGithub.value.trim();
   currentProfile.personal_info.website = profWebsite.value.trim();
@@ -486,101 +738,27 @@ function syncVisualToJson() {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-
-  profileText.value = JSON.stringify(currentProfile, null, 2);
-}
-
-
-function syncJsonToVisual() {
-  try {
-    const parsed = JSON.parse(profileText.value);
-    currentProfile = parsed;
-    populateVisualForm(parsed);
-  } catch (_) {}
 }
 
 saveVisualProfileBtn.addEventListener("click", async () => {
-  syncVisualToJson();
+  syncVisualFormToProfile();
   await chrome.storage.local.set({ [K.PROFILE]: currentProfile });
   setStatus(visualProfileStatus, "Saved ✓", "ok");
   showToast("Profile saved successfully");
 });
 
-// ---------- JSON Mode Handlers ----------
-saveProfileBtn.addEventListener("click", async () => {
-  try {
-    const parsed = JSON.parse(profileText.value);
-    currentProfile = parsed;
-    await chrome.storage.local.set({ [K.PROFILE]: parsed });
-    populateVisualForm(parsed);
-    setStatus(profileStatus, "Saved ✓", "ok");
-    showToast("Profile JSON saved");
-  } catch (err) {
-    setStatus(profileStatus, `Invalid JSON: ${err.message}`, "error");
-  }
-});
-
-formatJsonBtn.addEventListener("click", () => {
-  try {
-    const parsed = JSON.parse(profileText.value);
-    profileText.value = JSON.stringify(parsed, null, 2);
-    showToast("JSON formatted");
-  } catch (err) {
-    showToast("Invalid JSON");
-  }
-});
-
-copyJsonBtn.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(profileText.value);
-    showToast("Copied to clipboard");
-  } catch (_) {
-    showToast("Copy failed");
-  }
-});
-
-resetDefaultBtn.addEventListener("click", async () => {
-  if (confirm("Reset profile to sample template?")) {
-    try {
-      const res = await fetch(chrome.runtime.getURL("profile.json"));
-      const bundled = await res.json();
-      currentProfile = bundled;
-      profileText.value = JSON.stringify(bundled, null, 2);
-      populateVisualForm(bundled);
-      await chrome.storage.local.set({ [K.PROFILE]: bundled });
-      showToast("Profile reset to sample");
-    } catch (_) {
-      showToast("Error resetting profile");
-    }
-  }
-});
-
-function validateProfileSchema(obj) {
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-    return { valid: false, error: "Profile JSON must be a JSON object." };
-  }
-  const knownKeys = ["personal_info", "summary", "skills", "experience", "education", "projects", "stats"];
-  const hasKnownKey = knownKeys.some((k) => Object.prototype.hasOwnProperty.call(obj, k));
-  if (!hasKnownKey) {
-    return {
-      valid: false,
-      error: "File does not look like a JobFill profile (missing personal_info, skills, experience, or education).",
-    };
-  }
-  if (obj.personal_info !== undefined && (typeof obj.personal_info !== "object" || Array.isArray(obj.personal_info) || obj.personal_info === null)) {
-    return { valid: false, error: "'personal_info' must be an object." };
-  }
-  return { valid: true };
-}
-
 function mergeExtractedProfile(current, extracted, selection) {
   const next = JSON.parse(JSON.stringify(current || {}));
 
-  if (selection.personal_info && extracted.personal_info && typeof extracted.personal_info === "object") {
-    next.personal_info = { ...(next.personal_info || {}) };
-    for (const [key, val] of Object.entries(extracted.personal_info)) {
-      if (typeof val === "string" && val.trim() !== "") {
-        next.personal_info[key] = val.trim();
+  if (extracted.personal_info && typeof extracted.personal_info === "object") {
+    const allowedPersonal = selection.personalFields instanceof Set ? selection.personalFields : null;
+    if (allowedPersonal ? allowedPersonal.size > 0 : selection.personal_info) {
+      next.personal_info = { ...(next.personal_info || {}) };
+      for (const [key, val] of Object.entries(extracted.personal_info)) {
+        if (allowedPersonal && !allowedPersonal.has(key)) continue;
+        if (typeof val === "string" && val.trim() !== "") {
+          next.personal_info[key] = val.trim();
+        }
       }
     }
   }
@@ -589,22 +767,32 @@ function mergeExtractedProfile(current, extracted, selection) {
     next.summary = extracted.summary.trim();
   }
 
-  if (selection.skills && extracted.skills && typeof extracted.skills === "object") {
+  if (extracted.skills && typeof extracted.skills === "object") {
     next.skills = next.skills || {};
-    if (Array.isArray(extracted.skills.technologies)) {
-      next.skills.technologies = Array.from(
-        new Set([...(next.skills.technologies || []), ...extracted.skills.technologies.filter(Boolean)])
-      );
+    const useTech = selection.technologies !== undefined ? selection.technologies : selection.skills;
+    const useCore = selection.core_competencies !== undefined ? selection.core_competencies : selection.skills;
+    if (useTech && Array.isArray(extracted.skills.technologies)) {
+      const incomingTech = extracted.skills.technologies.filter(Boolean);
+      next.skills.technologies =
+        selection.technologiesMode === "replace"
+          ? incomingTech
+          : Array.from(new Set([...(next.skills.technologies || []), ...incomingTech]));
     }
-    if (Array.isArray(extracted.skills.core_competencies)) {
-      next.skills.core_competencies = Array.from(
-        new Set([...(next.skills.core_competencies || []), ...extracted.skills.core_competencies.filter(Boolean)])
-      );
+    if (useCore && Array.isArray(extracted.skills.core_competencies)) {
+      const incomingCore = extracted.skills.core_competencies.filter(Boolean);
+      next.skills.core_competencies =
+        selection.core_competenciesMode === "replace"
+          ? incomingCore
+          : Array.from(new Set([...(next.skills.core_competencies || []), ...incomingCore]));
     }
   }
 
-  const mergeArraySection = (key, mode, dedupeFn) => {
-    const incoming = Array.isArray(extracted[key]) ? extracted[key] : [];
+  const mergeArraySection = (key, selectedIndices, mode, dedupeFn) => {
+    const rawIncoming = Array.isArray(extracted[key]) ? extracted[key] : [];
+    const incoming =
+      selectedIndices instanceof Set
+        ? rawIncoming.filter((_, idx) => selectedIndices.has(idx))
+        : rawIncoming;
     if (incoming.length === 0) return;
     if (mode === "replace" || !Array.isArray(next[key]) || next[key].length === 0) {
       next[key] = incoming;
@@ -615,82 +803,39 @@ function mergeExtractedProfile(current, extracted, selection) {
     }
   };
 
-  if (selection.experience) {
-    mergeArraySection("experience", selection.experienceMode || "merge", (e) =>
+  if (selection.experience || selection.experienceItems instanceof Set) {
+    mergeArraySection("experience", selection.experienceItems, selection.experienceMode || "merge", (e) =>
       `${(e.company || "").toLowerCase()}|${(e.role || "").toLowerCase()}|${(e.duration || "").toLowerCase()}`
     );
   }
 
-  if (selection.education) {
-    mergeArraySection("education", selection.educationMode || "merge", (ed) =>
+  if (selection.education || selection.educationItems instanceof Set) {
+    mergeArraySection("education", selection.educationItems, selection.educationMode || "merge", (ed) =>
       `${(ed.institution || "").toLowerCase()}|${(ed.degree || "").toLowerCase()}`
     );
   }
 
-  if (selection.projects) {
-    mergeArraySection("projects", selection.projectsMode || "merge", (p) =>
+  if (selection.projects || selection.projectsItems instanceof Set) {
+    mergeArraySection("projects", selection.projectsItems, selection.projectsMode || "merge", (p) =>
       `${(p.title || "").toLowerCase()}`
     );
   }
 
-  if (selection.stats && extracted.stats && typeof extracted.stats === "object") {
-    next.stats = { ...(next.stats || {}) };
-    for (const [key, val] of Object.entries(extracted.stats)) {
-      if (val !== undefined && val !== null && String(val).trim() !== "") {
-        next.stats[key] = String(val).trim();
+  if (extracted.stats && typeof extracted.stats === "object") {
+    const allowedStats = selection.statFields instanceof Set ? selection.statFields : null;
+    if (allowedStats ? allowedStats.size > 0 : selection.stats) {
+      next.stats = { ...(next.stats || {}) };
+      for (const [key, val] of Object.entries(extracted.stats)) {
+        if (allowedStats && !allowedStats.has(key)) continue;
+        if (val !== undefined && val !== null && String(val).trim() !== "") {
+          next.stats[key] = String(val).trim();
+        }
       }
     }
   }
 
   return next;
 }
-
-profileFile.addEventListener("change", (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  if (file.size > 2 * 1024 * 1024) {
-    setStatus(profileStatus, "File too large (max 2 MB)", "error");
-    showToast("Profile JSON exceeds 2 MB limit");
-    profileFile.value = "";
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = async (evt) => {
-    try {
-      const parsed = JSON.parse(evt.target.result);
-      const check = validateProfileSchema(parsed);
-      if (!check.valid) {
-        setStatus(profileStatus, check.error, "error");
-        showToast(check.error);
-        return;
-      }
-
-      const previousSnapshot = JSON.parse(JSON.stringify(currentProfile || {}));
-      currentProfile = parsed;
-      profileText.value = JSON.stringify(parsed, null, 2);
-      populateVisualForm(parsed);
-      await chrome.storage.local.set({ [K.PROFILE]: parsed });
-      setStatus(profileStatus, "Imported ✓", "ok");
-      showToast("Profile imported from JSON ✓", {
-        actionLabel: "Undo import",
-        onAction: async () => {
-          currentProfile = previousSnapshot;
-          profileText.value = JSON.stringify(previousSnapshot, null, 2);
-          populateVisualForm(previousSnapshot);
-          await chrome.storage.local.set({ [K.PROFILE]: previousSnapshot });
-          setStatus(profileStatus, "Import undone", "");
-          showToast("Import undone — previous profile restored");
-        },
-      });
-    } catch (err) {
-      setStatus(profileStatus, "Invalid JSON: " + err.message, "error");
-      showToast("Invalid JSON file: " + err.message);
-    } finally {
-      profileFile.value = "";
-    }
-  };
-  reader.readAsText(file);
-});
 
 // ---------- Import Profile from Resume Modal ----------
 function setupResumeImport() {
@@ -819,20 +964,21 @@ function setupResumeImport() {
       const rowsHtml = personalDiffs
         .map(([k, v]) => {
           const oldVal = curPersonal[k] || "";
-          return `<div class="diff-row">
-            <span class="diff-key">${escapeHtml(k)}</span>
-            ${oldVal && oldVal !== v ? `<span class="diff-old">${escapeHtml(oldVal)}</span><span>→</span>` : ""}
-            <span class="diff-new">${escapeHtml(v)}</span>
-          </div>`;
+          const isReplacing = Boolean(oldVal && oldVal !== v);
+          return `<label class="diff-field-item">
+            <input type="checkbox" data-personal-field="${escapeHtml(k)}" checked />
+            <div class="diff-field-content">
+              <span class="diff-key">${escapeHtml(k)}${isReplacing ? " (replace)" : ""}</span>
+              ${isReplacing ? `<span class="diff-old">${escapeHtml(oldVal)}</span><span>→</span>` : ""}
+              <span class="diff-new">${escapeHtml(v)}</span>
+            </div>
+          </label>`;
         })
         .join("");
       cards.push(`
         <div class="diff-card">
           <div class="diff-card-header">
-            <label class="diff-check-label">
-              <input type="checkbox" data-section="personal_info" checked />
-              <span>Personal Info (${personalDiffs.length} field${personalDiffs.length === 1 ? "" : "s"})</span>
-            </label>
+            <span style="font-weight: 600; font-size: 12.5px; color: var(--text-main);">Personal Info (${personalDiffs.length} field${personalDiffs.length === 1 ? "" : "s"})</span>
           </div>
           <div class="diff-rows">${rowsHtml}</div>
         </div>
@@ -840,16 +986,20 @@ function setupResumeImport() {
     }
 
     if (typeof extracted.summary === "string" && extracted.summary.trim() !== "") {
+      const curSummary = (currentProfile.summary || "").trim();
+      const newSummary = extracted.summary.trim();
+      const isReplacing = Boolean(curSummary && curSummary !== newSummary);
       cards.push(`
         <div class="diff-card">
           <div class="diff-card-header">
             <label class="diff-check-label">
-              <input type="checkbox" data-section="summary" checked />
-              <span>Professional Summary</span>
+              <input type="checkbox" data-field="summary" checked />
+              <span>${isReplacing ? "Replace Professional Summary" : "Professional Summary"}</span>
             </label>
           </div>
           <div class="diff-rows">
-            <div class="diff-row"><span class="diff-new">${escapeHtml(extracted.summary.trim().slice(0, 220))}${extracted.summary.length > 220 ? "…" : ""}</span></div>
+            ${isReplacing ? `<div class="diff-row"><span class="diff-old">${escapeHtml(curSummary.slice(0, 140))}${curSummary.length > 140 ? "…" : ""}</span></div>` : ""}
+            <div class="diff-row"><span class="diff-new">${escapeHtml(newSummary.slice(0, 220))}${newSummary.length > 220 ? "…" : ""}</span></div>
           </div>
         </div>
       `);
@@ -857,22 +1007,74 @@ function setupResumeImport() {
 
     const extTech = (extracted.skills && Array.isArray(extracted.skills.technologies) ? extracted.skills.technologies : []).filter(Boolean);
     const extCore = (extracted.skills && Array.isArray(extracted.skills.core_competencies) ? extracted.skills.core_competencies : []).filter(Boolean);
-    if (extTech.length > 0 || extCore.length > 0) {
+    if (extTech.length > 0) {
       const existingTech = new Set((currentProfile.skills?.technologies || []).map((s) => s.toLowerCase()));
-      const existingCore = new Set((currentProfile.skills?.core_competencies || []).map((s) => s.toLowerCase()));
-      const allTags = [
-        ...extTech.map((s) => ({ s, isNew: !existingTech.has(s.toLowerCase()) })),
-        ...extCore.map((s) => ({ s, isNew: !existingCore.has(s.toLowerCase()) })),
-      ];
+      const newCount = extTech.filter((s) => !existingTech.has(s.toLowerCase())).length;
       cards.push(`
         <div class="diff-card">
           <div class="diff-card-header">
             <label class="diff-check-label">
-              <input type="checkbox" data-section="skills" checked />
-              <span>Skills (${allTags.filter((t) => t.isNew).length} new, ${allTags.length} total)</span>
+              <input type="checkbox" data-field="technologies" checked />
+              <span>Technologies (${newCount} new, ${extTech.length} extracted)</span>
             </label>
+            ${existingTech.size > 0 ? `
+              <select class="select-filter diff-mode-select" data-mode-for="technologies">
+                <option value="merge">Merge with existing (${existingTech.size})</option>
+                <option value="replace">Replace existing</option>
+              </select>
+            ` : ""}
           </div>
-          <div>${allTags.slice(0, 18).map((t) => `<span class="diff-tag-new">${t.isNew ? "+ " : ""}${escapeHtml(t.s)}</span>`).join("")}${allTags.length > 18 ? `<span class="field-desc"> +${allTags.length - 18} more</span>` : ""}</div>
+          <div>${extTech.slice(0, 16).map((s) => `<span class="diff-tag-new">${!existingTech.has(s.toLowerCase()) ? "+ " : ""}${escapeHtml(s)}</span>`).join("")}${extTech.length > 16 ? `<span class="field-desc"> +${extTech.length - 16} more</span>` : ""}</div>
+        </div>
+      `);
+    }
+    if (extCore.length > 0) {
+      const existingCore = new Set((currentProfile.skills?.core_competencies || []).map((s) => s.toLowerCase()));
+      const newCount = extCore.filter((s) => !existingCore.has(s.toLowerCase())).length;
+      cards.push(`
+        <div class="diff-card">
+          <div class="diff-card-header">
+            <label class="diff-check-label">
+              <input type="checkbox" data-field="core_competencies" checked />
+              <span>Core Competencies (${newCount} new, ${extCore.length} extracted)</span>
+            </label>
+            ${existingCore.size > 0 ? `
+              <select class="select-filter diff-mode-select" data-mode-for="core_competencies">
+                <option value="merge">Merge with existing (${existingCore.size})</option>
+                <option value="replace">Replace existing</option>
+              </select>
+            ` : ""}
+          </div>
+          <div>${extCore.slice(0, 12).map((s) => `<span class="diff-tag-new">${!existingCore.has(s.toLowerCase()) ? "+ " : ""}${escapeHtml(s)}</span>`).join("")}${extCore.length > 12 ? `<span class="field-desc"> +${extCore.length - 12} more</span>` : ""}</div>
+        </div>
+      `);
+    }
+
+    const curStats = currentProfile.stats || {};
+    const extStats = extracted.stats || {};
+    const statDiffs = Object.entries(extStats).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "");
+    if (statDiffs.length > 0) {
+      const rowsHtml = statDiffs
+        .map(([k, v]) => {
+          const valStr = String(v).trim();
+          const oldVal = curStats[k] || "";
+          const isReplacing = Boolean(oldVal && oldVal !== valStr);
+          return `<label class="diff-field-item">
+            <input type="checkbox" data-stat-field="${escapeHtml(k)}" checked />
+            <div class="diff-field-content">
+              <span class="diff-key">${escapeHtml(k)}${isReplacing ? " (replace)" : ""}</span>
+              ${isReplacing ? `<span class="diff-old">${escapeHtml(oldVal)}</span><span>→</span>` : ""}
+              <span class="diff-new">${escapeHtml(valStr)}</span>
+            </div>
+          </label>`;
+        })
+        .join("");
+      cards.push(`
+        <div class="diff-card">
+          <div class="diff-card-header">
+            <span style="font-weight: 600; font-size: 12.5px; color: var(--text-main);">Stats</span>
+          </div>
+          <div class="diff-rows">${rowsHtml}</div>
         </div>
       `);
     }
@@ -884,10 +1086,7 @@ function setupResumeImport() {
       cards.push(`
         <div class="diff-card">
           <div class="diff-card-header">
-            <label class="diff-check-label">
-              <input type="checkbox" data-section="${key}" checked />
-              <span>${title} (${items.length} extracted)</span>
-            </label>
+            <span style="font-weight: 600; font-size: 12.5px; color: var(--text-main);">${title} (${items.length} extracted)</span>
             ${existingCount > 0 ? `
               <select class="select-filter diff-mode-select" data-mode-for="${key}">
                 <option value="merge">Merge with existing (${existingCount})</option>
@@ -896,8 +1095,14 @@ function setupResumeImport() {
             ` : ""}
           </div>
           <div class="diff-rows">
-            ${items.slice(0, 4).map((item) => `<div class="diff-row"><span class="diff-new">• ${escapeHtml(formatter(item))}</span></div>`).join("")}
-            ${items.length > 4 ? `<div class="field-desc">+ ${items.length - 4} more</div>` : ""}
+            ${items.map((item, idx) => `
+              <label class="diff-field-item">
+                <input type="checkbox" data-item-section="${key}" data-item-idx="${idx}" checked />
+                <div class="diff-field-content">
+                  <span class="diff-new">${escapeHtml(formatter(item))}</span>
+                </div>
+              </label>
+            `).join("")}
           </div>
         </div>
       `);
@@ -957,9 +1162,31 @@ function setupResumeImport() {
   confirmImportMergeBtn.addEventListener("click", async () => {
     if (!pendingExtractedProfile) return;
 
-    const selection = { stats: true };
-    importDiffList.querySelectorAll("input[type='checkbox'][data-section]").forEach((chk) => {
-      selection[chk.getAttribute("data-section")] = chk.checked;
+    const selection = {
+      personalFields: new Set(),
+      statFields: new Set(),
+      summary: false,
+      technologies: false,
+      core_competencies: false,
+      experienceItems: new Set(),
+      educationItems: new Set(),
+      projectsItems: new Set(),
+    };
+    importDiffList.querySelectorAll("input[type='checkbox'][data-personal-field]:checked").forEach((chk) => {
+      selection.personalFields.add(chk.getAttribute("data-personal-field"));
+    });
+    importDiffList.querySelectorAll("input[type='checkbox'][data-stat-field]:checked").forEach((chk) => {
+      selection.statFields.add(chk.getAttribute("data-stat-field"));
+    });
+    importDiffList.querySelectorAll("input[type='checkbox'][data-field]:checked").forEach((chk) => {
+      selection[chk.getAttribute("data-field")] = true;
+    });
+    importDiffList.querySelectorAll("input[type='checkbox'][data-item-section]:checked").forEach((chk) => {
+      const sec = chk.getAttribute("data-item-section");
+      const idx = Number(chk.getAttribute("data-item-idx"));
+      if (selection[`${sec}Items`] instanceof Set) {
+        selection[`${sec}Items`].add(idx);
+      }
     });
     importDiffList.querySelectorAll("select[data-mode-for]").forEach((sel) => {
       selection[`${sel.getAttribute("data-mode-for")}Mode`] = sel.value;
@@ -969,7 +1196,6 @@ function setupResumeImport() {
     currentProfile = mergeExtractedProfile(currentProfile, pendingExtractedProfile, selection);
 
     populateVisualForm(currentProfile);
-    profileText.value = JSON.stringify(currentProfile, null, 2);
     await chrome.storage.local.set({ [K.PROFILE]: currentProfile });
     resumeImportModal.classList.add("hidden");
 
@@ -978,7 +1204,6 @@ function setupResumeImport() {
       onAction: async () => {
         currentProfile = previousSnapshot;
         populateVisualForm(previousSnapshot);
-        profileText.value = JSON.stringify(previousSnapshot, null, 2);
         await chrome.storage.local.set({ [K.PROFILE]: previousSnapshot });
         showToast("Import undone — previous profile restored");
       },
@@ -1437,14 +1662,14 @@ function setStatus(el, msg, type = "") {
 }
 
 function showToast(msg, actionObj = null) {
+  clearTimeout(toastTimer);
   toast.innerHTML = "";
   const textSpan = document.createElement("span");
   textSpan.textContent = msg;
   toast.appendChild(textSpan);
 
-  let duration = 2500;
-  if (actionObj && actionObj.actionLabel && typeof actionObj.onAction === "function") {
-    duration = 6500;
+  const isPersistent = Boolean(actionObj && actionObj.actionLabel && typeof actionObj.onAction === "function");
+  if (isPersistent) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "toast-undo-btn";
@@ -1455,13 +1680,25 @@ function showToast(msg, actionObj = null) {
       await actionObj.onAction();
     });
     toast.appendChild(btn);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-close-btn";
+    closeBtn.title = "Dismiss";
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => {
+      clearTimeout(toastTimer);
+      toast.classList.add("hidden");
+    });
+    toast.appendChild(closeBtn);
   }
 
   toast.classList.remove("hidden");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toast.classList.add("hidden");
-  }, duration);
+  if (!isPersistent) {
+    toastTimer = setTimeout(() => {
+      toast.classList.add("hidden");
+    }, 2500);
+  }
 }
 
 function formatBytes(bytes) {

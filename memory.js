@@ -612,7 +612,8 @@ function showToast(message, duration = 2200, actionObj = null) {
   span.textContent = message;
   toast.appendChild(span);
 
-  if (actionObj && actionObj.actionLabel && typeof actionObj.onAction === "function") {
+  const isPersistent = Boolean(actionObj && actionObj.actionLabel && typeof actionObj.onAction === "function");
+  if (isPersistent) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "toast-undo-btn";
@@ -623,12 +624,25 @@ function showToast(message, duration = 2200, actionObj = null) {
       await actionObj.onAction();
     });
     toast.appendChild(btn);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-close-btn";
+    closeBtn.title = "Dismiss";
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => {
+      clearTimeout(toastTimeout);
+      toast.classList.add("hidden");
+    });
+    toast.appendChild(closeBtn);
   }
 
   toast.classList.remove("hidden");
-  toastTimeout = setTimeout(() => {
-    toast.classList.add("hidden");
-  }, duration);
+  if (!isPersistent) {
+    toastTimeout = setTimeout(() => {
+      toast.classList.add("hidden");
+    }, duration);
+  }
 }
 
 function escapeHtml(str) {

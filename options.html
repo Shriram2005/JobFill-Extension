@@ -164,15 +164,9 @@
 
       <!-- 2. PROFILE -->
       <section id="tab-profile" class="tab-pane">
-        <div class="pane-header header-with-switcher">
-          <div>
-            <h2>Candidate Profile</h2>
-            <p>Information used to auto-populate job applications.</p>
-          </div>
-          <div class="segmented-control">
-            <button class="seg-btn active" id="viewVisualBtn">Form</button>
-            <button class="seg-btn" id="viewJsonBtn">JSON</button>
-          </div>
+        <div class="pane-header">
+          <h2>Candidate Profile</h2>
+          <p>Information used to auto-populate job applications.</p>
         </div>
 
         <!-- Import Profile from Resume Section -->
@@ -187,8 +181,7 @@
         </div>
 
         <!-- Visual Form Mode -->
-        <!-- Visual Form Mode -->
-        <div id="visualProfileView" class="profile-mode">
+        <div id="visualProfileView">
           <!-- Profile Picture & Photo Upload -->
           <div class="section-card">
             <h3 class="card-title">Profile Picture &amp; Headshot</h3>
@@ -239,6 +232,26 @@
               <div class="field">
                 <label for="profStatus">Work availability</label>
                 <input type="text" id="profStatus" placeholder="e.g. Available immediately" />
+              </div>
+              <div class="field">
+                <label for="profAddress">Street address</label>
+                <input type="text" id="profAddress" placeholder="e.g. 123 Market St" />
+              </div>
+              <div class="field">
+                <label for="profCity">City</label>
+                <input type="text" id="profCity" placeholder="e.g. San Francisco" />
+              </div>
+              <div class="field">
+                <label for="profState">State / Province</label>
+                <input type="text" id="profState" placeholder="e.g. California" />
+              </div>
+              <div class="field">
+                <label for="profCountry">Country</label>
+                <input type="text" id="profCountry" placeholder="e.g. United States" />
+              </div>
+              <div class="field">
+                <label for="profZip">ZIP / Postal code</label>
+                <input type="text" id="profZip" placeholder="e.g. 94105" />
               </div>
             </div>
           </div>
@@ -369,35 +382,15 @@
             </div>
           </div>
 
+          <div class="section-card" id="visualStructuredSummaryCard">
+            <h3 class="card-title" style="margin-bottom: 2px;">Experience, Education &amp; Projects</h3>
+            <p class="field-desc" style="margin-bottom: 12px;">Add, edit, or remove your work history, education, and projects. Also populated via Resume Import.</p>
+            <div id="visualStructuredSummary" class="structured-summary-list"></div>
+          </div>
+
           <div class="button-row" style="margin-top: 20px;">
             <button id="saveVisualProfileBtn" class="btn-solid">Save profile</button>
             <span id="visualProfileStatus" class="inline-status"></span>
-          </div>
-        </div>
-
-        <!-- JSON Mode -->
-        <div id="jsonProfileView" class="profile-mode hidden">
-          <div class="section-card">
-            <div class="json-actions">
-              <div class="left-actions">
-                <button id="formatJsonBtn" class="btn-subtle">Format JSON</button>
-                <button id="copyJsonBtn" class="btn-subtle">Copy</button>
-                <button id="resetDefaultBtn" class="btn-subtle">Reset to sample</button>
-              </div>
-              <div class="right-actions">
-                <label class="btn-subtle file-upload-label">
-                  <span>Import JSON file</span>
-                  <input type="file" id="profileFile" accept=".json" class="hidden" />
-                </label>
-              </div>
-            </div>
-            
-            <textarea id="profileText" spellcheck="false" class="json-editor"></textarea>
-            
-            <div class="button-row" style="margin-top: 14px;">
-              <button id="saveProfileBtn" class="btn-solid">Save JSON</button>
-              <span id="profileStatus" class="inline-status"></span>
-            </div>
           </div>
         </div>
       </section>
@@ -763,6 +756,21 @@
       <div class="modal-footer">
         <button class="btn-subtle" id="cancelAppBtn">Cancel</button>
         <button class="btn-solid" id="saveAppRecordBtn">Save Application</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add / Edit Experience, Education, or Project -->
+  <div class="modal-overlay hidden" id="structuredItemModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <span class="modal-title" id="structuredModalTitle">Edit Item</span>
+        <button class="bar-close" id="closeStructuredModalBtn">×</button>
+      </div>
+      <div class="modal-body" id="structuredModalBody"></div>
+      <div class="modal-footer">
+        <button class="btn-subtle" id="cancelStructuredBtn">Cancel</button>
+        <button class="btn-solid" id="saveStructuredItemBtn">Save</button>
       </div>
     </div>
   </div>
