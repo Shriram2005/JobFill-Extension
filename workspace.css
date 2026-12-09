@@ -1,0 +1,67 @@
+/* Shared palette and typography for JobFill extension pages. */
+:root {
+  --bg-app: #f4f5ee;
+  --bg-sidebar: #163d34;
+  --bg-surface: #fffefa;
+  --bg-surface-hover: #eaf0e6;
+  --bg-input: #fffefa;
+  --bg-subtle: #edf1e9;
+  --border-subtle: #cdd6ca;
+  --border-hover: #899e90;
+  --border-focus: #377e62;
+  --text-main: #1b342b;
+  --text-muted: #44594e;
+  --text-dim: #586b60;
+  --accent-ok: #25734f;
+  --accent-warn: #865816;
+  --accent-err: #a63d37;
+  --accent-blue: #26665a;
+  --btn-primary-bg: #225840;
+  --btn-primary-hover: #153d30;
+  --btn-primary-fg: white;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 16px;
+  --radius-pill: 9999px;
+  --display: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+}
+body { font-family: Inter, 'Segoe UI', sans-serif; accent-color: var(--btn-primary-bg); }
+button, input, select, textarea { font-family: inherit; }
+body :focus-visible { outline: 3px solid #498065; outline-offset: 3px; }
+.brand-mark { width: 29px; height: 30px; flex: none; display: inline-grid; place-items: center; background: #cae99c; border-radius: 8px; }
+.brand-mark::before { content: ''; width: 10px; height: 13px; border: 2px solid #193c30; border-radius: 2px; transform: rotate(9deg); box-shadow: -3px 3px 0 -1px #cae99c, -4px 4px #193c30; }
+.wordmark, .brand, .sidebar-header { display: flex; align-items: center; gap: 9px; }
+.wordmark, .brand-name, .app-title { font-size: 20px; font-weight: 650; letter-spacing: -.9px; }
+.sidebar { color: #f5f8ec; }
+.sidebar .app-title, .sidebar .nav-item:hover { color: white; }
+.sidebar-header, .sidebar-footer { border-color: #446456; }
+.sidebar .app-version, .sidebar .storage-note { color: #bad0c1; }
+.sidebar .nav-item { color: #dce8db; min-height: 39px; }
+.sidebar .nav-item:hover { background: #255043; }
+.sidebar .nav-item.active { background: #d4ebaf; color: #193a2e; border-color: transparent; }
+.pane-header h2, .page-title, .sandbox-page h1 { font: 500 clamp(30px, 4vw, 44px)/1.13 var(--display); letter-spacing: -1.4px; }
+.section-card, .sandbox-page .card, .empty-box { box-shadow: 0 3px 10px #203c2610; }
+.card-title { font-size: 16px; }
+.pane-header p { margin-top: 8px; font-size: 14px; }
+@media(min-width: 821px) {
+  .sidebar { width: 240px; padding: 28px 16px; }
+  .sidebar .nav { gap: 5px; }
+  .options-page .content { max-width: 1020px; min-width: 0; margin-inline: auto; padding: 48px clamp(28px, 5vw, 80px); }
+}
+.memory-page .container { max-width: 1010px; }
+.library-top { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border-subtle); padding-bottom: 18px; margin-bottom: 32px; }
+.memory-page .header { align-items: flex-start; flex-direction: column; }
+.memory-page .count-pill { background: #e1ebd9; border-radius: 18px; padding: 3px 9px; }
+.memory-page .empty-box { background: var(--bg-surface); padding: 40px 18px; }
+.memory-page .toolbar { flex-wrap: wrap; }
+.sandbox-page { --bg: var(--bg-app); --card-bg: var(--bg-surface); --text: var(--text-main); --border: var(--border-subtle); --accent: var(--btn-primary-bg); --accent-hover: var(--btn-primary-hover); }
+.sandbox-page label, .sandbox-page .option-label { color: var(--text-muted); }
+.sandbox-page :is(input[type=text],input[type=email],input[type=tel],select,textarea) { background: var(--bg-input); }
+.sandbox-page .badge { background: none; color: var(--text-main); border: 0; padding: 0; font-size: 17px; }
+.sandbox-page .step-banner { color: var(--accent-ok); }
+.sandbox-page .btn-secondary { background: #e3eadd; color: var(--text-main); }
+.sandbox-page .btn-secondary:hover { background: #d2dfcd; }
+@media(max-width: 560px) { .sandbox-page .grid-2 { grid-template-columns: 1fr; } }
+@media(prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

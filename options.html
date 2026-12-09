@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JobFill — Settings</title>
   <link rel="stylesheet" href="options.css" />
+  <link rel="stylesheet" href="workspace.css">
 </head>
-<body>
+<body class="options-page">
   <div class="layout">
     <!-- Sidebar -->
     <aside class="sidebar">
       <div class="sidebar-header">
-        <span class="app-title">JobFill</span>
+        <i class="brand-mark" aria-hidden="true"></i><span class="app-title">JobFill</span>
         <span class="app-version">v1.0.0</span>
       </div>
 
@@ -78,7 +79,7 @@
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
           </svg>
-          <span>Learned Answers</span>
+          <span>Saved answers</span>
         </button>
       </nav>
 
@@ -120,7 +121,7 @@
                 <span class="spinner-sm hidden" id="keySpinner"></span>
                 <span>Test connection</span>
               </button>
-              <span id="keyStatus" class="inline-status"></span>
+              <span id="keyStatus" role="status" class="inline-status"></span>
             </div>
           </div>
         </div>
@@ -173,7 +174,7 @@
         <div class="section-card" style="margin-bottom: 20px; border-color: rgba(59, 130, 246, 0.3);">
           <div class="import-banner-row">
             <div>
-              <h3 class="card-title" style="color: #60a5fa;">Import Profile from Resume</h3>
+              <h3 class="card-title" style="color: #246479;">Import Profile from Resume</h3>
               <p class="field-desc">Paste your resume text or upload to automatically extract and populate your profile.</p>
             </div>
             <button id="openResumeImportBtn" class="btn-solid">Import from Resume</button>
@@ -201,7 +202,7 @@
                 <button type="button" id="uploadPhotoBtn" class="btn-subtle">Choose photo</button>
                 <button type="button" id="removePhotoBtn" class="btn-subtle hidden" style="color: var(--accent-err); margin-left: 8px;">Remove</button>
                 <p class="field-desc" style="margin-top: 6px;">Supported formats: JPG, PNG, WEBP (Max 3 MB).</p>
-                <span id="photoStatus" class="inline-status"></span>
+                <span id="photoStatus" role="status" class="inline-status"></span>
               </div>
             </div>
           </div>
@@ -390,7 +391,7 @@
 
           <div class="button-row" style="margin-top: 20px;">
             <button id="saveVisualProfileBtn" class="btn-solid">Save profile</button>
-            <span id="visualProfileStatus" class="inline-status"></span>
+            <span id="visualProfileStatus" role="status" class="inline-status"></span>
           </div>
         </div>
       </section>
@@ -409,19 +410,19 @@
             <span class="metric-label">Total Applications</span>
           </div>
           <div class="metric-card">
-            <span class="metric-num" id="appliedAppsMetric" style="color: #60a5fa;">0</span>
+            <span class="metric-num" id="appliedAppsMetric" style="color: #246479;">0</span>
             <span class="metric-label">Applied</span>
           </div>
           <div class="metric-card">
-            <span class="metric-num" id="interviewingAppsMetric" style="color: #fbbf24;">0</span>
+            <span class="metric-num" id="interviewingAppsMetric" style="color: #885811;">0</span>
             <span class="metric-label">Interviewing</span>
           </div>
           <div class="metric-card">
-            <span class="metric-num" id="offeredAppsMetric" style="color: #34d399;">0</span>
+            <span class="metric-num" id="offeredAppsMetric" style="color: #20724f;">0</span>
             <span class="metric-label">Offered</span>
           </div>
           <div class="metric-card">
-            <span class="metric-num" id="rejectedAppsMetric" style="color: #f87171;">0</span>
+            <span class="metric-num" id="rejectedAppsMetric" style="color: #aa4143;">0</span>
             <span class="metric-label">Archived / Rejected</span>
           </div>
         </div>
@@ -531,7 +532,7 @@
               <span class="spinner-sm hidden" id="writerSpinner"></span>
               <span>Generate with Gemini</span>
             </button>
-            <span id="writerStatus" class="inline-status"></span>
+            <span id="writerStatus" role="status" class="inline-status"></span>
           </div>
         </div>
 
@@ -563,7 +564,7 @@
             <input type="text" id="resumeRole" placeholder="e.g. Senior Frontend, Android Specialist, Full-Stack" />
           </div>
 
-          <div class="dropzone" id="resumeDropzone" style="margin-top: 14px;">
+          <div class="dropzone" id="resumeDropzone" role="button" tabindex="0" aria-label="Choose resume file" style="margin-top: 14px;">
             <input type="file" id="resumeFile" accept="application/pdf" class="hidden" />
             <div class="dropzone-inner">
               <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -578,7 +579,7 @@
 
           <div class="button-row" style="margin-top: 16px;">
             <button id="addResumeBtn" class="btn-solid">Upload resume</button>
-            <span id="resumeStatus" class="inline-status"></span>
+            <span id="resumeStatus" role="status" class="inline-status"></span>
           </div>
         </div>
 
@@ -620,7 +621,7 @@
 
           <div class="button-row" style="margin-top: 24px;">
             <button id="saveModelsBtn" class="btn-solid">Save models</button>
-            <span id="modelStatus" class="inline-status"></span>
+            <span id="modelStatus" role="status" class="inline-status"></span>
           </div>
         </div>
       </section>
@@ -628,17 +629,17 @@
       <!-- 7. LEARNED ANSWERS -->
       <section id="tab-memory" class="tab-pane">
         <div class="pane-header">
-          <h2>Learned Answers</h2>
+          <h2>Saved answers</h2>
           <p>JobFill remembers answers you save on application forms and prioritizes them in future forms.</p>
         </div>
 
         <div class="section-card">
           <div class="memory-info-row">
             <div>
-              <h3 class="card-title">Memory Store</h3>
+              <h3 class="card-title">Answer library</h3>
               <p class="field-desc" id="memoryCount">Checking memory...</p>
             </div>
-            <button id="viewMemoryBtn" class="btn-solid">Manage learned answers →</button>
+            <button id="viewMemoryBtn" class="btn-solid">Manage saved answers →</button>
           </div>
         </div>
       </section>
@@ -657,7 +658,7 @@
 
         <!-- Step 1: Upload or Paste -->
         <div id="importInputStep">
-          <div class="dropzone import-dropzone" id="resumeImportDropzone">
+          <div class="dropzone import-dropzone" id="resumeImportDropzone" role="button" tabindex="0" aria-label="Choose resume to import">
             <input type="file" id="resumeImportFile" accept=".pdf,.txt,.md,application/pdf,text/plain" class="hidden" />
             <div class="dropzone-inner">
               <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -775,7 +776,7 @@
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div role="status" id="toast" class="toast hidden"></div>
 
   <script src="constants.js"></script>
   <script src="options.js"></script>

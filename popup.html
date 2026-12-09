@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JobFill</title>
   <link rel="stylesheet" href="popup.css" />
+  <link rel="stylesheet" href="workspace.css">
 </head>
-<body>
+<body class="popup-page">
   <div class="app-root">
     <!-- Header -->
     <header class="header">
       <div class="brand">
-        <span class="brand-name">JobFill</span>
+        <i class="brand-mark" aria-hidden="true"></i><span class="brand-name">JobFill</span>
         <span class="status-indicator" id="headerStatusDot" title="Ready"></span>
       </div>
 
@@ -40,7 +41,8 @@
 
     <!-- Main Content -->
     <main class="main">
-      <!-- Target Site Bar -->
+      <section class="fill-panel">
+        <h1>Application autofill</h1>
       <div id="tabBanner" class="site-bar">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" class="site-icon">
           <circle cx="12" cy="12" r="10"></circle>
@@ -51,60 +53,36 @@
         <span id="tabType" class="site-tag">Application form</span>
       </div>
 
-      <!-- Unsupported Page Alert Banner -->
-      <div id="unsupportedBanner" class="hidden" style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 11.5px; color: #fca5a5; line-height: 1.4;">
-        <span style="font-weight: 600; display: block; margin-bottom: 2px;">⚠️ Page Not Supported</span>
-        <span id="unsupportedMsg">Browser internal pages cannot be filled. Navigate to a job posting or application form (e.g. Greenhouse, Lever, Workday) to use JobFill.</span>
-      </div>
-
-      <!-- System Readiness Checklist -->
+        <div id="unsupportedBanner" class="hidden" role="status"><span id="unsupportedMsg"></span></div>
+        <button id="fillBtn" class="btn-fill" disabled><span id="fillBtnText">Fill application</span><kbd>Alt+Shift+F</kbd></button>
+        <div role="status" id="statusRow" class="status-inline hidden" style="margin-top: 8px;">
+          <span class="spinner" id="statusSpinner"></span>
+          <span id="statusText" class="status-label">Working on form...</span>
+        </div>
+      </section>
+      <h2>Your setup</h2>
       <div class="readiness-row">
         <button id="keyCheck" class="readiness-tag" title="API Key settings">
           <span class="tag-bullet bullet-ok" id="keyBullet"></span>
           <span class="tag-label">API Key</span>
-          <span class="tag-state" id="keyVal">Ready</span>
+          <span class="tag-state" id="keyVal">Checking&hellip;</span>
         </button>
         <button id="profileCheck" class="readiness-tag" title="Profile settings">
           <span class="tag-bullet bullet-ok" id="profileBullet"></span>
           <span class="tag-label">Profile</span>
-          <span class="tag-state" id="profileVal">Loaded</span>
+          <span class="tag-state" id="profileVal">Checking&hellip;</span>
         </button>
         <button id="resumeCheck" class="readiness-tag" title="Resume settings">
           <span class="tag-bullet bullet-ok" id="resumeBullet"></span>
           <span class="tag-label">Resumes</span>
-          <span class="tag-state" id="resumeVal">1 active</span>
+          <span class="tag-state" id="resumeVal">Checking&hellip;</span>
         </button>
       </div>
 
-      <!-- Action Button & Options -->
-      <div class="action-block">
-        <button id="fillBtn" class="btn-fill">
-          <span class="btn-text" id="fillBtnText">Fill application</span>
-          <kbd class="shortcut-key">Alt+Shift+F</kbd>
-        </button>
-
-        <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 11.5px;">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-dim, #71717a);">
-              <input type="checkbox" id="popupOverwriteToggle" />
-              <span>Overwrite existing answers</span>
-            </label>
-            <a href="#" id="openSandboxLink" style="color: #60a5fa; text-decoration: none; font-size: 11px;">🧪 Test Playground</a>
-          </div>
-          <div>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-dim, #71717a);" title="Show or hide floating review popovers next to fields that need manual input">
-              <input type="checkbox" id="popupShowPopoversToggle" checked />
-              <span>Show floating popup for review fields</span>
-            </label>
-          </div>
-        </div>
-
-        <div id="statusRow" class="status-inline hidden" style="margin-top: 8px;">
-          <span class="spinner" id="statusSpinner"></span>
-          <span id="statusText" class="status-label">Working on form...</span>
-        </div>
-      </div>
-
+      <details class="preferences"><summary>Fill preferences</summary>
+        <label><input type="checkbox" id="popupOverwriteToggle"> Overwrite existing answers</label>
+        <label><input type="checkbox" id="popupShowPopoversToggle" checked> Show review prompts beside fields</label>
+      </details>
       <!-- Recent History -->
       <section class="history-block">
         <div class="history-header">
@@ -123,9 +101,7 @@
     </main>
 
     <!-- Footer -->
-    <footer class="footer">
-      <span>Fills assisted fields · Never submits automatically</span>
-    </footer>
+    <footer class="footer"><span>You review and submit.</span><a id="openSandboxLink" href="sandbox.html">Test playground &rarr;</a></footer>
   </div>
 
   <script src="constants.js"></script>

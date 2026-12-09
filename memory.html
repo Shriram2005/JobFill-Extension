@@ -3,15 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JobFill — Learned Answers</title>
+  <title>JobFill — Saved answers</title>
   <link rel="stylesheet" href="memory.css">
+  <link rel="stylesheet" href="workspace.css">
 </head>
-<body>
+<body class="memory-page">
   <div class="container">
-    <!-- Header -->
+    <div class="library-top"><span class="wordmark"><i class="brand-mark" aria-hidden="true"></i>JobFill</span><button id="backBtn" class="btn-subtle">&larr; Settings</button></div>
     <header class="header">
       <div class="header-left">
-        <h1 class="page-title">Learned Answers</h1>
+        <h1 class="page-title">Saved answers</h1>
         <span class="count-pill" id="totalBadge">0 answers</span>
       </div>
       <div class="header-actions">
@@ -27,7 +28,6 @@
         <button id="importBtn" class="btn-subtle">Import</button>
         <input type="file" id="importFileInput" accept=".json" class="hidden" />
         <button id="clearAllBtn" class="btn-subtle text-danger">Clear all</button>
-        <button id="backBtn" class="btn-subtle">← Settings</button>
       </div>
     </header>
 
@@ -73,7 +73,7 @@
           <circle cx="11" cy="11" r="8"></circle>
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
-        <input type="text" id="searchInput" placeholder="Filter answers..." autocomplete="off" />
+        <input type="text" aria-label="Search saved answers" id="searchInput" placeholder="Filter answers..." autocomplete="off" />
         <button id="clearSearchBtn" class="clear-btn hidden" title="Clear">×</button>
       </div>
 
@@ -114,7 +114,7 @@
     </div>
 
     <!-- Toast Notification -->
-    <div id="toast" class="toast hidden"></div>
+    <div role="status" id="toast" class="toast hidden"></div>
   </div>
 
   <script src="constants.js"></script>

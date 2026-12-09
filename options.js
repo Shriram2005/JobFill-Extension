@@ -175,6 +175,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupEyeToggle();
   setupPhotoUpload();
   setupResumeDropzone();
+  for (const zone of [resumeDropzone, resumeImportDropzone]) {
+    zone.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        zone.click();
+      }
+    });
+  }
   setupPresetPills();
   setupTracker();
   setupWriter();
@@ -185,17 +193,26 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 // ---------- Navigation ----------
 function setupNavigation() {
+  function syncLocation() {
+    const target = window.location.hash.slice(1);
+    switchTab(Array.from(tabPanes).some(pane => pane.id === target) ? target : "tab-general");
+  }
+  syncLocation();
+  window.addEventListener("hashchange", syncLocation);
   navItems.forEach((btn) => {
     btn.addEventListener("click", () => {
       const targetTab = btn.getAttribute("data-tab");
-      switchTab(targetTab);
+      window.location.hash = targetTab;
     });
   });
 }
 
 function switchTab(tabId) {
   navItems.forEach((item) => {
-    item.classList.toggle("active", item.getAttribute("data-tab") === tabId);
+    const selected = item.dataset.tab === tabId;
+    item.classList.toggle("active", selected);
+    if (selected) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
   });
   tabPanes.forEach((pane) => {
     pane.classList.toggle("active", pane.id === tabId);
@@ -1357,7 +1374,7 @@ function filterAndRenderApps() {
     const followUpStr = app.followUpDate || "-";
 
     tr.innerHTML = `
-      <td style="font-weight: 600; color: #fff;">
+      <td style="font-weight: 600; color: var(--text-main);">
         ${escapeHtml(app.company)}
         ${app.jobUrl ? `<a href="${escapeHtml(app.jobUrl)}" target="_blank" rel="noopener" style="color: var(--text-dim); margin-left: 4px; font-size: 11px;">↗</a>` : ""}
       </td>

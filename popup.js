@@ -50,8 +50,8 @@ function setupListeners() {
   });
 
   keyCheck.addEventListener("click", () => chrome.runtime.openOptionsPage());
-  profileCheck.addEventListener("click", () => chrome.runtime.openOptionsPage());
-  resumeCheck.addEventListener("click", () => chrome.runtime.openOptionsPage());
+  profileCheck.addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("options.html#tab-profile") }));
+  resumeCheck.addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("options.html#tab-resumes") }));
 
   fillBtn.addEventListener("click", handleFillClick);
   exportBtn.addEventListener("click", handleExportLog);
@@ -88,10 +88,7 @@ async function inspectCurrentTab() {
       return;
     }
 
-    const isOwnExtension = Boolean(
-      tab.url && chrome.runtime && chrome.runtime.getURL && tab.url.startsWith(chrome.runtime.getURL(""))
-    );
-    const isSandbox = isOwnExtension || /sandbox\.html/i.test(tab.url);
+    const isSandbox = tab.url?.split(/[?#]/)[0] === chrome.runtime.getURL("sandbox.html");
 
     if (isSandbox) {
       setTabInfo("Test Playground", "Sandbox");
@@ -120,6 +117,7 @@ async function inspectCurrentTab() {
       return;
     }
 
+    fillBtn.disabled = false;
     const urlObj = new URL(tab.url);
     const domain = urlObj.hostname.replace(/^www\./, "");
 
@@ -141,7 +139,8 @@ async function inspectCurrentTab() {
     setTabInfo(domain, isKnownJobBoard ? "Job application" : "Web form");
     unsupportedBanner.classList.add("hidden");
   } catch (err) {
-    setTabInfo("Active tab", "Ready");
+    setTabInfo("Unknown page", "Unavailable");
+    showUnsupported("Open an application form and try again.");
   }
 }
 
@@ -226,6 +225,7 @@ async function checkReadiness() {
   }
 
   if (headerStatusDot) {
+    headerStatusDot.title = allReady ? "Profile ready" : "Profile setup needed";
     headerStatusDot.className = allReady ? "status-indicator" : "status-indicator warn";
   }
 }
@@ -233,6 +233,7 @@ async function checkReadiness() {
 async function handleFillClick() {
   if (fillBtn.disabled) return;
 
+  const idleLabel = fillBtnText.textContent;
   fillBtn.disabled = true;
   fillBtnText.textContent = "Filling application…";
   showStatus("Scanning fields on page…", false);
@@ -241,10 +242,7 @@ async function handleFillClick() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id) throw new Error("No active tab found.");
 
-    const isOwnExtension = Boolean(
-      tab.url && chrome.runtime && chrome.runtime.getURL && tab.url.startsWith(chrome.runtime.getURL(""))
-    );
-    const isSandbox = isOwnExtension || /sandbox\.html/i.test(tab.url || "");
+    const isSandbox = tab.url?.split(/[?#]/)[0] === chrome.runtime.getURL("sandbox.html");
 
     if (!isSandbox && !/^https?:\/\//i.test(tab.url || "")) {
       throw new Error("JobFill cannot run on restricted or browser internal URLs.");
@@ -279,14 +277,14 @@ async function handleFillClick() {
     showStatus(`Failed: ${err.message}`, false, true);
   } finally {
     fillBtn.disabled = false;
-    fillBtnText.textContent = "Fill application";
+    fillBtnText.textContent = idleLabel;
   }
 }
 
 function showStatus(text, isDone = false, isErr = false) {
   statusRow.classList.remove("hidden");
   statusText.textContent = text;
-  statusText.style.color = isErr ? "#ef4444" : isDone ? "#10b981" : "#a1a1aa";
+  statusText.style.color = isErr ? "#ffd4c6" : isDone ? "#cee99f" : "#e4efe3";
   if (isDone || isErr) {
     statusSpinner.classList.add("hidden");
     setTimeout(() => statusRow.classList.add("hidden"), 4000);
@@ -300,6 +298,7 @@ async function renderLog() {
   const { [K]: log } = await chrome.storage.local.get(K);
   logList.innerHTML = "";
 
+  clearLogBtn.disabled = exportBtn.disabled = !Array.isArray(log) || !log.length;
   if (!Array.isArray(log) || log.length === 0) {
     logList.innerHTML = '<li class="log-empty">No applications filled yet</li>';
     return;
