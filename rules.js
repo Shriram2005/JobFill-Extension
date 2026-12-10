@@ -48,9 +48,9 @@ function jobfillBuildRules(profile) {
   const linkedin = personal.linkedin || personal.linkedin_url || profile.linkedin || "";
   const github = personal.github || personal.github_url || profile.github || "";
   const portfolio = personal.website || personal.portfolio || personal.portfolio_url || "";
-  const workAuth = personal.work_authorization || "Yes";
-  const sponsorship = personal.sponsorship_required || "No";
-  const noticePeriod = personal.notice_period || "2 weeks";
+  const workAuth = personal.work_authorization ?? "";
+  const sponsorship = personal.sponsorship_required ?? "";
+  const noticePeriod = personal.notice_period ?? "";
 
   return [
     // Names
@@ -77,7 +77,7 @@ function jobfillBuildRules(profile) {
       get: () => personal.email,
     },
     {
-      patterns: [/phone|mobile|cell|telephone|contact\s*number|phone\s*number/i],
+      patterns: [/^(?!.*(?:code|extension)).*(?:phone|mobile|\bcell\b|telephone|contact\s*number)/i],
       get: () => phone,
     },
 
@@ -117,8 +117,12 @@ function jobfillBuildRules(profile) {
       get: () => personal.zip || personal.postal_code || "",
     },
     {
-      patterns: [/^address(\s*line\s*1)?|street\s*address|residential\s*address|addresssection[\s_]*addressline1/i],
-      get: () => personal.address || personal.location,
+      patterns: [/address\s*(?:line\s*)?2|apartment|suite\s*number/i],
+      get: () => personal.address2 || "",
+    },
+    {
+      patterns: [/^address(?:\s*line\s*1)?$|street\s*address|residential\s*address|addresssection[\s_]*addressline1/i],
+      get: () => personal.address || "",
     },
     {
       patterns: [/current\s*location|based\s*in|^location$|where\s*are\s*you\s*located/i],
@@ -195,82 +199,54 @@ function jobfillBuildRules(profile) {
     },
     {
       patterns: [/willing(ness)?\s*to\s*relocate|open\s*to\s*relocat|relocat/i],
-      get: () => personal.willing_to_relocate || "Yes",
+      get: () => personal.willing_to_relocate ?? "",
     },
     {
       patterns: [/remote\s*work|work\s*remotely|comfortable\s*working\s*remotely|hybrid\s*work/i],
-      get: () => personal.remote_preference || "Yes",
-    },
-    {
-      patterns: [/18\s*(years|years\s*of\s*age|or\s*older)|legal\s*age|at\s*least\s*18/i],
-      get: () => "Yes",
-    },
-    {
-      patterns: [/certify|terms\s*(and|&)\s*conditions|truthful|consent\s*to|acknowledge\s*that|privacy\s*policy|electronic\s*signature\s*consent/i],
-      get: () => "Yes",
+      get: () => personal.remote_preference ?? "",
     },
     {
       patterns: [/start\s*date|available\s*from|earliest\s*date/i],
-      get: () => personal.start_date || "Immediately",
+      get: () => personal.start_date ?? "",
     },
 
     // Demographics & Diversity (EEO)
     {
       patterns: [/^gender$|^sex$|gender\s*identity/i],
-      get: () => personal.gender || "Male",
+      get: () => personal.gender ?? "",
     },
     {
       patterns: [/pronoun/i],
-      get: () => personal.pronouns || (personal.gender === "Female" ? "She/Her" : "He/Him"),
+      get: () => personal.pronouns || "",
     },
     {
       patterns: [/veteran\s*status|protected\s*veteran|military\s*status|armed\s*forces/i],
-      get: () => personal.veteran_status || "I am not a protected veteran",
+      get: () => personal.veteran_status ?? "",
     },
     {
       patterns: [/disability\s*status|physical\s*or\s*mental\s*impairment|individual\s*with\s*a\s*disability/i],
-      get: () => personal.disability_status || "No, I do not have a disability",
+      get: () => personal.disability_status ?? "",
     },
     // Specific Hispanic / Latino Yes-No Question (Workday / Taleo EEO)
     {
       patterns: [/hispanic\s*(or|\/)\s*latino|are\s*you\s*hispanic/i],
-      get: () => (/hispanic|latino/i.test(personal.race_ethnicity || "") ? "Yes" : "No"),
+      get: () => personal.hispanic_latino ?? "",
     },
     // General Race / Ethnicity Selection
     {
       patterns: [/race|ethnicity|demographic/i],
-      get: () => personal.race_ethnicity || "Asian",
+      get: () => personal.race_ethnicity ?? "",
     },
     {
       patterns: [/how\s*did\s*you\s*hear|source|referral\s*source|found\s*out\s*about\s*this/i],
-      get: () => personal.job_source || "LinkedIn",
+      get: () => personal.job_source ?? "",
     },
     // Common ATS Screening Questions
     {
-      patterns: [/previously\s*(worked|employed)|prior\s*employment\s*with|former\s*employee/i],
-      get: () => "No",
-    },
-    {
-      patterns: [/relatives?.*(employed|working)|family\s*members?.*(employed|working)|relative.*employed/i],
-      get: () => "No",
-    },
-    {
-      patterns: [/non-?compete|non-?solicitation|restrictive\s*covenant/i],
-      get: () => "No",
-    },
-    {
-      patterns: [/background\s*check|drug\s*(test|screen)|screening\s*consent/i],
-      get: () => "Yes",
-    },
-    {
-      patterns: [/felony|criminal\s*conviction|convicted\s*of\s*a\s*crime/i],
-      get: () => "No",
-    },
-    {
       patterns: [/country\s*code|dial(ing)?\s*code|phone\s*code/i],
       get: () => {
-        const m = String(phone).match(/^\+(\d{1,4})/);
-        return m ? `+${m[1]}` : "+91";
+        const m = String(phone).match(/^\+(\d{1,3})(?=[\s(-])/);
+        return m ? `+${m[1]}` : (personal.phone_country_code || "");
       },
     },
   ];
@@ -286,6 +262,7 @@ var JOBFILL_RULE_ELIGIBLE_TYPES = new Set([
   "date",
   "month",
   "textarea-short",
+  "textarea-long",
   "select",
   "radio",
   "checkbox",
@@ -294,7 +271,7 @@ var JOBFILL_RULE_ELIGIBLE_TYPES = new Set([
 // Map HTML5 autocomplete attributes to profile extraction
 function jobfillMatchAutocomplete(field, profile) {
   if (!field || !profile) return null;
-  const ac = (field.autocomplete || "").trim().toLowerCase();
+  const ac = (field.autocomplete || "").toLowerCase().trim().split(/\s+/).filter(token => token !== "webauthn").pop();
   if (!ac) return null;
 
   const personal = profile.personal_info || {};
@@ -310,6 +287,10 @@ function jobfillMatchAutocomplete(field, profile) {
   const country = personal.country || (locParts.length >= 3 ? locParts[locParts.length - 1] : "");
 
   switch (ac) {
+    case "additional-name":
+      return personal.middle_name || "";
+    case "bday":
+      return personal.date_of_birth || "";
     case "given-name":
       return personal.first_name || nameParts[0] || "";
     case "family-name":
@@ -324,8 +305,8 @@ function jobfillMatchAutocomplete(field, profile) {
     case "tel-national":
       return personal.phone || personal.mobile || personal.tel || "";
     case "tel-country-code":
-      const m = String(personal.phone || "").match(/^\+(\d{1,4})/);
-      return m ? `+${m[1]}` : "+91";
+      const m = String(personal.phone || "").match(/^\+(\d{1,3})(?=[\s(-])/);
+      return m ? `+${m[1]}` : (personal.phone_country_code || "");
     case "url":
       return personal.website || personal.portfolio || "";
     case "organization":
@@ -337,23 +318,24 @@ function jobfillMatchAutocomplete(field, profile) {
     case "address-level1":
       return state;
     case "country":
+      return personal.country_code || (/^[a-z]{2}$/i.test(country) ? country : "");
     case "country-name":
       return country;
     case "postal-code":
       return personal.zip || personal.postal_code || "";
     case "street-address":
     case "address-line1":
-      return personal.address || personal.location || "";
+      return personal.address || "";
     case "address-line2":
       return personal.address2 || "";
     case "sex":
-      return personal.gender || "Male";
+      return personal.gender ?? "";
     default:
       return null;
   }
 }
 
-function jobfillMatchField(field, profile) {
+function jobfillMatchField(field, profile, compiledRules) {
   if (!field || !profile) return null;
   if (!JOBFILL_RULE_ELIGIBLE_TYPES.has(field.matchType)) return null;
 
@@ -364,12 +346,12 @@ function jobfillMatchField(field, profile) {
   }
 
   // 2. Try normalized text pattern rules against label, then placeholder, then name/id
-  const rules = jobfillBuildRules(profile);
+  const rules = compiledRules || jobfillBuildRules(profile);
   const rawTexts = [
     (field.label || "").trim(),
     (field.placeholder || "").trim(),
     (field.name || "").trim(),
-    (field.id || "").replace(/^jobfill-\d+$/, "").trim()
+    (field.elementId || field.id || "").replace(/^jobfill-\d+$/, "").trim()
   ].filter(Boolean);
 
   for (const rawText of rawTexts) {
@@ -391,18 +373,18 @@ function jobfillMatchField(field, profile) {
  * Intelligent dropdown option matching.
  * Compares candidate profile attributes against an array of dropdown option texts.
  */
-function jobfillMatchSelectOption(field, profile) {
+function jobfillMatchSelectOption(field, profile, compiledRules) {
   if (!field || !profile || !Array.isArray(field.options) || field.options.length === 0) {
     return null;
   }
 
-  const targetVal = jobfillMatchField({ ...field, matchType: "text" }, profile);
+  const targetVal = jobfillMatchField({ ...field, matchType: "text" }, profile, compiledRules);
   if (!targetVal || String(targetVal).trim() === "") return null;
 
   const targetStr = String(targetVal).trim();
   const targetLower = targetStr.toLowerCase();
 
-  const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const clean = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
   // 1. Exact string match (case-insensitive)
   let found = field.options.find((opt) => opt.trim().toLowerCase() === targetLower);
@@ -410,7 +392,7 @@ function jobfillMatchSelectOption(field, profile) {
 
   // 2. Alphanumeric normalized match
   const targetClean = clean(targetStr);
-  found = field.options.find((opt) => clean(opt) === targetClean);
+  found = targetClean && field.options.find((opt) => clean(opt) === targetClean);
   if (found) return found;
 
   // 3. Boolean / Authorization / Sponsorship / Status synonyms
@@ -419,16 +401,15 @@ function jobfillMatchSelectOption(field, profile) {
     /authorized|eligible|citizen|permanent\s*resident/i.test(targetStr);
   const isNoTarget =
     /^(no|false|n|0)$/i.test(targetStr) ||
-    /not\s*(authorized|eligible|required)|no\s*sponsorship/i.test(targetStr);
+    /\b(?:not (?:authorized|eligible|required)|unauthorized|ineligible|no sponsorship)\b/i.test(targetStr);
 
-  if (isYesTarget) {
+  if (isYesTarget && !isNoTarget) {
     found = field.options.find((opt) => {
       const oLower = opt.toLowerCase().trim();
       return (
         /^(yes|true|y|1)$/i.test(oLower) ||
         oLower.startsWith("yes") ||
-        oLower.includes("authorized") ||
-        oLower.includes("eligible") ||
+        (!/\b(?:not|never|unauthorized|ineligible)\b/.test(oLower) && /\b(?:authorized|eligible)\b/.test(oLower)) ||
         oLower.includes("citizen") ||
         oLower.includes("permanent resident")
       );
@@ -502,14 +483,14 @@ function jobfillMatchSelectOption(field, profile) {
     if (found) return found;
   }
 
-  // 7. Substring containment
+  // Accept a partial label only if it identifies a single option.
   if (targetLower.length >= 3) {
-    found = field.options.find((opt) => {
+    const partial = field.options.filter((opt) => {
       const oLower = opt.toLowerCase().trim();
       if (/^(select|choose|please select|--|none$)/i.test(oLower)) return false;
-      return oLower.includes(targetLower) || targetLower.includes(oLower);
+      return oLower.length >= 3 && (oLower.includes(targetLower) || targetLower.includes(oLower));
     });
-    if (found) return found;
+    if (partial.length === 1) return partial[0];
   }
 
   return null;
@@ -519,7 +500,7 @@ function jobfillMatchSelectOption(field, profile) {
  * Intelligent radio button group matching.
  * Matches a question and group of radio options to the best choice.
  */
-function jobfillMatchRadioGroup(field, profile) {
+function jobfillMatchRadioGroup(field, profile, compiledRules) {
   if (!field || !profile || !Array.isArray(field.options) || field.options.length === 0) {
     return null;
   }
@@ -527,7 +508,7 @@ function jobfillMatchRadioGroup(field, profile) {
   const questionLabel = field.groupQuestion || field.label || "";
   const targetVal = jobfillMatchField(
     { ...field, label: questionLabel, matchType: "text" },
-    profile
+    profile, compiledRules
   );
   if (!targetVal || String(targetVal).trim() === "") return null;
 
@@ -539,19 +520,18 @@ function jobfillMatchRadioGroup(field, profile) {
     /authorized|eligible|citizen|permanent\s*resident/i.test(targetStr);
   const isNoTarget =
     /^(no|false|n|0)$/i.test(targetStr) ||
-    /not\s*(authorized|eligible|required)|no\s*sponsorship/i.test(targetStr);
+    /\b(?:not (?:authorized|eligible|required)|unauthorized|ineligible|no sponsorship)\b/i.test(targetStr);
 
   for (const opt of field.options) {
     const optLabel = String(opt.label || "").trim().toLowerCase();
     const optVal = String(opt.value || "").trim().toLowerCase();
 
-    if (isYesTarget) {
+    if (isYesTarget && !isNoTarget) {
       if (
         /^(yes|true|y|1|agree|authorized)$/i.test(optVal) ||
         /^(yes|true|y|1|agree|authorized)$/i.test(optLabel) ||
         optLabel.startsWith("yes") ||
-        optLabel.includes("authorized") ||
-        optVal.includes("authorized")
+        (!/\bnot\b/.test(optLabel) && /\bauthorized\b/.test(optLabel))
       ) {
         return opt;
       }

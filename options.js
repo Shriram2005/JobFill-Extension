@@ -135,7 +135,6 @@ const writerCompany = document.getElementById("writerCompany");
 const writerRole = document.getElementById("writerRole");
 const writerQuestion = document.getElementById("writerQuestion");
 const writerJobDesc = document.getElementById("writerJobDesc");
-const writerLenBtns = document.querySelectorAll(".writer-len-btn");
 const generateWritingBtn = document.getElementById("generateWritingBtn");
 const writerSpinner = document.getElementById("writerSpinner");
 const writerStatus = document.getElementById("writerStatus");
@@ -167,7 +166,6 @@ const memoryCount = document.getElementById("memoryCount");
 let currentProfile = {};
 let resumes = [];
 let applications = [];
-let selectedWriterLength = "medium";
 let toastTimer = null;
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -1229,7 +1227,23 @@ function setupResumeImport() {
 }
 
 // ---------- Application Tracker ----------
+async function writeTracker(message) {
+  try {
+    const result = await chrome.runtime.sendMessage(message);
+    if (!result?.ok) throw new Error(result?.error || "Could not save change");
+    const latest = await chrome.storage.local.get(K.APPLICATIONS);
+    renderApplications(latest[K.APPLICATIONS]);
+    return true;
+  } catch (error) {
+    showToast(error.message);
+    filterAndRenderApps();
+    return false;
+  }
+}
 function setupTracker() {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[K.APPLICATIONS]) renderApplications(changes[K.APPLICATIONS].newValue);
+  });
   trackerSearch.addEventListener("input", filterAndRenderApps);
   trackerStatusFilter.addEventListener("change", filterAndRenderApps);
 
@@ -1249,7 +1263,7 @@ function setupTracker() {
     }
 
     const appRecord = {
-      id: editAppId.value || "app_" + Date.now(),
+      id: editAppId.value || crypto.randomUUID(),
       company: comp,
       role: role,
       status: appStatus.value,
@@ -1261,16 +1275,8 @@ function setupTracker() {
       lastUpdated: new Date().toISOString(),
     };
 
-    const idx = applications.findIndex((a) => a.id === appRecord.id);
-    if (idx >= 0) {
-      applications[idx] = appRecord;
-    } else {
-      applications.unshift(appRecord);
-    }
-
-    await chrome.storage.local.set({ [K.APPLICATIONS]: applications });
+    if (!await writeTracker({ action: "logApplication", application: appRecord })) return;
     appEditModal.classList.add("hidden");
-    renderApplications(applications);
     showToast("Application saved");
   });
 
@@ -1291,7 +1297,7 @@ function setupTracker() {
       `"${(a.notes || "").replace(/"/g, '""')}"`,
     ]);
     const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const encodedUri = "data:text/csv;charset=utf-8," + encodeURIComponent(csvContent.slice(csvContent.indexOf(",") + 1));
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
     link.setAttribute("download", `jobfill_applications_${new Date().toISOString().split("T")[0]}.csv`);
@@ -1329,7 +1335,12 @@ function openAppModal(existing = null) {
 }
 
 function renderApplications(list) {
-  applications = list || [];
+  applications = Array.isArray(list) ? list : [];
+  const jobs = document.getElementById("writingJob");
+  const selected = jobs.value;
+  jobs.replaceChildren(new Option("Choose a job", ""));
+  for (const job of applications) jobs.add(new Option(job.company + " · " + job.role, job.id));
+  jobs.value = selected;
   updateTrackerMetrics(applications);
   filterAndRenderApps();
 }
@@ -1373,12 +1384,13 @@ function filterAndRenderApps() {
     const dateStr = app.appliedDate ? app.appliedDate.split("T")[0] : "-";
     const followUpStr = app.followUpDate || "-";
 
+    const resumeNote = app.selectedResume ? "<br><small>" + escapeHtml(app.selectedResume) + "</small>" : "";
     tr.innerHTML = `
       <td style="font-weight: 600; color: var(--text-main);">
         ${escapeHtml(app.company)}
         ${app.jobUrl ? `<a href="${escapeHtml(app.jobUrl)}" target="_blank" rel="noopener" style="color: var(--text-dim); margin-left: 4px; font-size: 11px;">↗</a>` : ""}
       </td>
-      <td>${escapeHtml(app.role)}</td>
+      <td>${escapeHtml(app.role)}${resumeNote}</td>
       <td style="color: var(--text-muted);">${dateStr}</td>
       <td>
         <select class="status-badge ${statusClass} app-status-select" data-id="${app.id}" style="border: none; cursor: pointer; outline: none; background: transparent;">
@@ -1404,11 +1416,9 @@ function filterAndRenderApps() {
     sel.addEventListener("change", async (e) => {
       const id = e.target.getAttribute("data-id");
       const newStatus = e.target.value;
-      const app = applications.find((a) => a.id === id);
+      const app = applications.find((a) => String(a.id) === id);
       if (app) {
-        app.status = newStatus;
-        await chrome.storage.local.set({ [K.APPLICATIONS]: applications });
-        updateTrackerMetrics(applications);
+        if (!await writeTracker({ action: "logApplication", application: { id, status: newStatus } })) return;
         showToast(`Status updated to ${newStatus}`);
       }
     });
@@ -1417,7 +1427,7 @@ function filterAndRenderApps() {
   appsTableBody.querySelectorAll(".edit-app-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.getAttribute("data-id");
-      const app = applications.find((a) => a.id === id);
+      const app = applications.find((a) => String(a.id) === id);
       if (app) openAppModal(app);
     });
   });
@@ -1426,9 +1436,7 @@ function filterAndRenderApps() {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-id");
       if (confirm("Delete this application record?")) {
-        applications = applications.filter((a) => a.id !== id);
-        await chrome.storage.local.set({ [K.APPLICATIONS]: applications });
-        renderApplications(applications);
+        if (!await writeTracker({ action: "deleteApplication", id })) return;
         showToast("Application deleted");
       }
     });
@@ -1437,13 +1445,47 @@ function filterAndRenderApps() {
 
 // ---------- AI Writing Assistant ----------
 function setupWriter() {
-  writerLenBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      writerLenBtns.forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      selectedWriterLength = btn.getAttribute("data-len");
-    });
-  });
+  const notes = document.getElementById("writerNotes");
+  const revision = document.getElementById("revisionInput");
+  const library = document.getElementById("draftLibrary");
+  let drafts = [];
+  async function refreshLibrary() {
+    drafts = (await chrome.storage.local.get(K.COVER_LETTERS))[K.COVER_LETTERS] || [];
+    library.replaceChildren(new Option("Choose a draft", ""));
+    drafts.forEach((draft, index) => library.add(new Option([draft.company, draft.role, draft.text.slice(0, 40)].filter(Boolean).join(" · "), String(index))));
+  }
+  function showMode() {
+    document.getElementById("revisionRow").classList.toggle("hidden", writerMode.value !== "revise");
+  }
+  writerMode.onchange = showMode;
+  document.getElementById("reviseWriterBtn").onclick = () => {
+    revision.value = writerOutputText.value;
+    writerMode.value = "revise";
+    showMode();
+    revision.focus();
+  };
+  library.onchange = () => {
+    if (library.value === "") return;
+    const draft = drafts[Number(library.value)];
+    writerCompany.value = draft.company || "";
+    writerRole.value = draft.role || "";
+    writerQuestion.value = draft.question || "";
+    writerJobDesc.value = draft.jobDescription || "";
+    notes.value = draft.notes || "";
+    budget.value = draft.wordLimit || 150;
+    revision.value = writerOutputText.value = draft.text;
+    writerMode.value = "revise";
+    showMode();
+    writerOutputCard.classList.remove("hidden");
+    updateWordCount(draft.text);
+  };
+  refreshLibrary();
+  document.getElementById("writingJob").onchange = event => {
+    const job = applications.find(item => String(item.id) === event.target.value);
+    if (job) { writerRole.value = job.role; writerCompany.value = job.company; }
+  };
+  const budget = document.getElementById("wordBudget");
+  budget.oninput = () => updateWordCount(writerOutputText.value);
 
   generateWritingBtn.addEventListener("click", async () => {
     const comp = writerCompany.value.trim();
@@ -1451,11 +1493,12 @@ function setupWriter() {
     const jobDesc = writerJobDesc.value.trim();
     const q = writerQuestion.value.trim();
 
-    if (!comp && !role && !jobDesc) {
-      setStatus(writerStatus, "Please provide company, role, or job description.", "error");
+    if ((writerMode.value === "question" && !q) || (writerMode.value === "revise" && !revision.value.trim()) || !(comp || role || jobDesc || q || notes.value.trim() || revision.value.trim())) {
+      setStatus(writerStatus, "Add the question, draft, or job details for this task.", "error");
       return;
     }
 
+    if (!budget.reportValidity()) return;
     generateWritingBtn.disabled = true;
     writerSpinner.classList.remove("hidden");
     setStatus(writerStatus, "Generating draft with Gemini…", "");
@@ -1469,8 +1512,10 @@ function setupWriter() {
           role: role,
           jobDescription: jobDesc,
           tone: writerTone.value,
-          length: selectedWriterLength,
+          wordLimit: budget.valueAsNumber,
           customPrompt: q,
+          notes: notes.value.trim(),
+          draft: writerMode.value === "revise" ? revision.value.trim() : "",
           profile: currentProfile,
         },
       });
@@ -1508,11 +1553,16 @@ function setupWriter() {
     list.unshift({
       id: "draft_" + Date.now(),
       company: writerCompany.value.trim() || "General",
-      role: writerRole.value.trim() || "Cover Letter",
+      role: writerRole.value.trim() || writerMode.selectedOptions[0].textContent,
       text: draft,
+      notes: notes.value,
+      wordLimit: budget.valueAsNumber,
+      question: writerQuestion.value,
+      jobDescription: writerJobDesc.value,
       date: new Date().toISOString(),
     });
     await chrome.storage.local.set({ [K.COVER_LETTERS]: list.slice(0, 50) });
+    await refreshLibrary();
     showToast("Draft saved to library");
   });
 
@@ -1523,7 +1573,8 @@ function setupWriter() {
 
 function updateWordCount(text) {
   const words = (text || "").trim().split(/\s+/).filter(Boolean).length;
-  writerWordCount.textContent = `${words} words`;
+  const limit = document.getElementById("wordBudget").valueAsNumber;
+  writerWordCount.textContent = words + " / " + limit + " words" + (words > limit ? " · Shorten by " + (words - limit) : "");
 }
 
 // ---------- Resume Dropzone & Management ----------
@@ -1588,6 +1639,7 @@ addResumeBtn.addEventListener("click", async () => {
       id: "resume_" + Date.now(),
       role: role,
       filename: file.name,
+      skills: document.getElementById("resumeSkills").value.split(",").map(s => s.trim()).filter(Boolean),
       fileSize: formatBytes(file.size),
       dateAdded: new Date().toISOString(),
       data: data,
@@ -1597,6 +1649,7 @@ addResumeBtn.addEventListener("click", async () => {
       await chrome.storage.local.set({ [K.RESUMES]: resumes });
       renderResumes(resumes);
       resumeRole.value = "";
+      document.getElementById("resumeSkills").value = "";
       resumeFile.value = "";
       setStatus(resumeStatus, "Resume added ✓", "ok");
       showToast("Resume uploaded successfully");
@@ -1626,11 +1679,35 @@ function renderResumes(list) {
         <span class="resume-filename">(${escapeHtml(r.filename)})</span>
       </div>
       <div class="resume-actions">
+        <button class="resume-btn analyze-btn" title="Send this PDF to Gemini to extract matching skills" data-idx="${idx}">Extract skills with Gemini</button>
         <button class="resume-btn preview-btn" data-idx="${idx}">Preview</button>
         <button class="resume-btn remove-btn text-danger" data-idx="${idx}">Remove</button>
       </div>
     `;
     resumeList.appendChild(li);
+  });
+
+  resumeList.querySelectorAll(".analyze-btn").forEach(btn => {
+    const resume = resumes[Number(btn.dataset.idx)];
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const result = await chrome.runtime.sendMessage({ action: "parseResumeToProfile", resumeFile: {
+          mimeType: "application/pdf", data: resume.data.split(",")[1] } });
+        if (!result?.profile) throw new Error(result?.error || "Resume analysis failed");
+        const skills = result.profile.skills || {};
+        const terms = [...(skills.technologies || []), ...(skills.core_competencies || [])];
+        if (!terms.length) throw new Error("No skills found in this PDF");
+        const latest = (await chrome.storage.local.get(K.RESUMES))[K.RESUMES] || [];
+        const item = latest.find(r => r.id === resume.id);
+        if (!item) throw new Error("This resume was removed");
+        item.skills = [...new Set([...(item.skills || []), ...terms])];
+        await chrome.storage.local.set({ [K.RESUMES]: latest });
+        renderResumes(latest);
+        showToast("Skills saved for matching");
+      } catch (err) { showToast(err.message); }
+      finally { btn.disabled = false; }
+    };
   });
 
   resumeList.querySelectorAll(".remove-btn").forEach((btn) => {

@@ -15,6 +15,7 @@ var _global = typeof window !== "undefined" ? window : global;
 var _jobfillActiveBar = _global._jobfillActiveBar || null;
 _global._jobfillSnapshot = _global._jobfillSnapshot || new Map();
 _global._jobfillFieldIds = _global._jobfillFieldIds || new WeakMap();
+_global._jobfillElements = _global._jobfillElements || new Map();
 _global._jobfillFieldSequence = _global._jobfillFieldSequence || 0;
 
 _global.jobfillRun = async function jobfillRun() {
@@ -94,6 +95,7 @@ _global.jobfillRun = async function jobfillRun() {
     // Listen for manual edits so the user can easily save custom answers
     jobfillAttachEditListeners(fields);
 
+    const compiledRules = jobfillBuildRules(profile);
     const counts = { rule: 0, ai: 0, manual: 0, skipped: 0 };
     const leftoverShort = [];
     const leftoverEssay = [];
@@ -130,7 +132,7 @@ _global.jobfillRun = async function jobfillRun() {
       if (field.matchType === "radio-group") {
         const hasExisting = field.options.some((opt) => {
           const optEl = jobfillFindElement(opt.id);
-          return optEl && optEl.checked;
+          return optEl && jobfillHasValue(optEl, "radio");
         });
         if (!overwriteExisting && hasExisting) {
           counts.skipped++;
@@ -139,25 +141,12 @@ _global.jobfillRun = async function jobfillRun() {
 
         const matchedOpt =
           typeof jobfillMatchRadioGroup === "function"
-            ? jobfillMatchRadioGroup(field, profile)
+            ? jobfillMatchRadioGroup(field, profile, compiledRules)
             : null;
 
         if (matchedOpt) {
           const optEl = jobfillFindElement(matchedOpt.id);
-          if (optEl) {
-            jobfillSnapshotField(optEl, "radio");
-            if (!optEl.checked) optEl.click();
-            optEl.checked = true;
-            const nativeSetter = Object.getOwnPropertyDescriptor(
-              HTMLInputElement.prototype,
-              "checked"
-            )?.set;
-            if (nativeSetter) nativeSetter.call(optEl, true);
-            const tracker = optEl._valueTracker;
-            if (tracker) tracker.setValue("");
-            optEl.dispatchEvent(new Event("input", { bubbles: true }));
-            optEl.dispatchEvent(new Event("change", { bubbles: true }));
-            optEl.dispatchEvent(new Event("click", { bubbles: true }));
+          if (await jobfillChooseRadio(field, optEl)) {
             jobfillMarkFilled({ id: matchedOpt.id }, "rule");
             counts.rule++;
           } else {
@@ -180,14 +169,14 @@ _global.jobfillRun = async function jobfillRun() {
 
       // 3. Handle Dropdowns / Select / Combobox
       if (field.matchType === "select" || field.matchType === "combobox") {
-        const matched =
-          typeof jobfillMatchSelectOption === "function"
-            ? jobfillMatchSelectOption(field, profile)
-            : null;
+        const freeChoice = el.multiple || (field.matchType === "combobox" && !field.options?.length);
+        const matched = freeChoice
+          ? jobfillMatchField({ ...field, matchType: "text" }, profile, compiledRules)
+          : jobfillMatchSelectOption(field, profile, compiledRules);
 
         if (matched) {
           jobfillSnapshotField(el, field.matchType);
-          const success = jobfillFillField(field, matched);
+          const success = await jobfillFillField(field, matched);
           if (success) {
             jobfillMarkFilled(field, "rule");
             counts.rule++;
@@ -203,19 +192,13 @@ _global.jobfillRun = async function jobfillRun() {
       // 4. Handle Checkboxes (Agreements, certifications & skills)
       if (field.matchType === "checkbox") {
         const isAgreement =
-          /agree|certify|consent|confirm|acknowledge|truthful|accept|terms|accurate|signature/i.test(
+          /\b(?:agree|certify|consent|confirm|acknowledge|truthful|accept|terms|accurate|signature)\b/i.test(
             field.rawLabel || field.label || field.name || ""
           );
 
         if (isAgreement) {
-          jobfillSnapshotField(el, "checkbox");
-          const success = jobfillFillField(field, "yes");
-          if (success) {
-            jobfillMarkFilled(field, "rule");
-            counts.rule++;
-          } else {
-            leftoverChoice.push(field);
-          }
+          jobfillMarkManual(field, "Review this agreement and choose your answer.");
+          counts.manual++;
           continue;
         }
 
@@ -230,7 +213,7 @@ _global.jobfillRun = async function jobfillRun() {
 
         if (hasSkill) {
           jobfillSnapshotField(el, "checkbox");
-          const success = jobfillFillField(field, "yes");
+          const success = await jobfillFillField(field, "yes");
           if (success) {
             jobfillMarkFilled(field, "rule");
             counts.rule++;
@@ -244,17 +227,11 @@ _global.jobfillRun = async function jobfillRun() {
         continue;
       }
 
-      // 5. Handle Long Essays
-      if (field.matchType === "textarea-long") {
-        leftoverEssay.push(field);
-        continue;
-      }
-
       // 6. Try local rule match for text, email, tel, date, month, etc.
-      const value = jobfillMatchField(field, profile);
+      const value = jobfillMatchField(field, profile, compiledRules);
       if (value !== null && String(value).trim() !== "") {
         jobfillSnapshotField(el, field.matchType);
-        const success = jobfillFillField(field, value);
+        const success = await jobfillFillField(field, value);
         if (success) {
           jobfillMarkFilled(field, "rule");
           counts.rule++;
@@ -263,7 +240,8 @@ _global.jobfillRun = async function jobfillRun() {
           counts.manual++;
         }
       } else {
-        leftoverShort.push(field);
+        if (field.matchType === "textarea-long") leftoverEssay.push(field);
+        else leftoverShort.push(field);
       }
     }
 
@@ -274,6 +252,10 @@ _global.jobfillRun = async function jobfillRun() {
       try {
         const mapping = await jobfillRequestFieldMapping(mappingTargets, profile);
         for (const field of mappingTargets) {
+          const occupied = field.matchType === "radio-group"
+            ? field.options.some(option => jobfillHasValue(jobfillFindElement(option.id), "radio"))
+            : jobfillHasValue(jobfillFindElement(field.id), field.matchType);
+          if (!overwriteExisting && occupied) { counts.skipped++; continue; }
           const raw = mapping[field.id];
           if (
             raw === null ||
@@ -316,9 +298,7 @@ _global.jobfillRun = async function jobfillRun() {
               }
               if (
                 optLabel === rawStr ||
-                optVal === rawStr ||
-                optLabel.includes(rawStr) ||
-                rawStr.includes(optLabel)
+                optVal === rawStr
               ) {
                 chosen = opt;
                 break;
@@ -327,20 +307,7 @@ _global.jobfillRun = async function jobfillRun() {
 
             if (chosen) {
               const optEl = jobfillFindElement(chosen.id);
-              if (optEl) {
-                jobfillSnapshotField(optEl, "radio");
-                if (!optEl.checked) optEl.click();
-                optEl.checked = true;
-                const nativeSetter = Object.getOwnPropertyDescriptor(
-                  HTMLInputElement.prototype,
-                  "checked"
-                )?.set;
-                if (nativeSetter) nativeSetter.call(optEl, true);
-                const tracker = optEl._valueTracker;
-                if (tracker) tracker.setValue("");
-                optEl.dispatchEvent(new Event("input", { bubbles: true }));
-                optEl.dispatchEvent(new Event("change", { bubbles: true }));
-                optEl.dispatchEvent(new Event("click", { bubbles: true }));
+              if (await jobfillChooseRadio(field, optEl)) {
                 jobfillMarkFilled({ id: chosen.id }, "ai");
                 counts.ai++;
               } else {
@@ -358,7 +325,7 @@ _global.jobfillRun = async function jobfillRun() {
           if (!el) continue;
 
           jobfillSnapshotField(el, field.matchType);
-          const success = jobfillFillField(field, String(raw));
+          const success = await jobfillFillField(field, raw);
           if (success) {
             jobfillMarkFilled(field, "ai");
             counts.ai++;
@@ -389,12 +356,13 @@ _global.jobfillRun = async function jobfillRun() {
           try {
             const answer = await jobfillRequestWrittenAnswer(field, profile, jobContext);
             const el = jobfillFindElement(field.id);
+            if (!overwriteExisting && jobfillHasValue(el, field.matchType)) { counts.skipped++; return; }
             if (!answer || answer.includes(JOBFILL_DEFAULTS.NEEDS_INPUT_TOKEN)) {
               jobfillMarkManual(field, "Needs your input — profile lacks this info.");
               counts.manual++;
             } else if (el) {
               jobfillSnapshotField(el, field.matchType);
-              const success = jobfillFillField(field, answer);
+              const success = await jobfillFillField(field, answer);
               if (success) {
                 jobfillMarkFilled(field, "ai");
                 counts.ai++;
@@ -494,86 +462,20 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage && !_global._jobf
 
 function jobfillFindElement(id) {
   if (!id) return null;
-  const fast = document.querySelector(`[data-jobfill-id="${id}"]`);
-  if (fast) return fast;
-
-  let found = null;
-  function search(node) {
-    if (found || !node) return;
-    if (node.querySelector) {
-      try {
-        const m = node.querySelector(`[data-jobfill-id="${id}"]`);
-        if (m) {
-          found = m;
-          return;
-        }
-      } catch (_) {}
-    }
-    if (node.shadowRoot) search(node.shadowRoot);
-    if (node.children) {
-      for (let i = 0; i < node.children.length; i++) {
-        if (found) return;
-        const c = node.children[i];
-        if (c) {
-          if (c.shadowRoot) search(c.shadowRoot);
-          if (c.children && c.children.length > 0) search(c);
-        }
-      }
-    }
-  }
-  search(document.body || document.documentElement);
-  return found;
+  const el = _global._jobfillElements.get(id)?.deref();
+  return el?.isConnected ? el : null;
 }
 
-function jobfillQuerySelectorAllDeep(selector, root = document) {
+function jobfillQuerySelectorAllDeep(selector, root) {
   const results = [];
-  const seen = new Set();
-  function traverse(node) {
-    if (!node) return;
-    if (node.querySelectorAll) {
-      try {
-        const found = node.querySelectorAll(selector);
-        for (let i = 0; i < found.length; i++) {
-          if (!seen.has(found[i])) {
-            seen.add(found[i]);
-            results.push(found[i]);
-          }
-        }
-      } catch (_) {}
-    }
-    if (node.shadowRoot) {
-      traverse(node.shadowRoot);
-    }
-    if (node.children) {
-      for (let i = 0; i < node.children.length; i++) {
-        const c = node.children[i];
-        if (c && c.shadowRoot && !c.hasAttribute("data-jobfill-toolbar")) {
-          traverse(c.shadowRoot);
-        }
-      }
+  function visit(tree) {
+    for (const el of tree.querySelectorAll(selector)) results.push(el);
+    for (const host of tree.querySelectorAll("*")) {
+      if (host.shadowRoot && !host.hasAttribute("data-jobfill-toolbar")) visit(host.shadowRoot);
     }
   }
-  traverse(root);
+  visit(root);
   return results;
-}
-
-function jobfillGetScanRoots() {
-  try {
-    const candidateRoots = Array.from(
-      document.querySelectorAll(
-        "form, [role='form'], main, [data-automation-id*='formFieldContainer'], [data-automation-id*='form'], .application-form, #application"
-      )
-    ).filter((el) => {
-      try {
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-      } catch (_) {
-        return false;
-      }
-    });
-    if (candidateRoots.length > 0) return candidateRoots;
-  } catch (_) {}
-  return [document.body || document.documentElement];
 }
 
 function jobfillScanFields() {
@@ -581,11 +483,11 @@ function jobfillScanFields() {
     "input",
     "select",
     "textarea",
-    "[contenteditable='true']",
+    "[contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only']",
     "[role='textbox']",
     "[role='combobox']",
     "[role='searchbox']",
-    "[role='checkbox']",
+    "[role='checkbox'], [role='switch']",
     "[role='radio']",
     "button[aria-haspopup='listbox']",
     "button[data-automation-id*='dropdown']",
@@ -594,42 +496,38 @@ function jobfillScanFields() {
     "div[data-uxi-element-id*='select']",
   ].join(", ");
 
-  const scanRoots = jobfillGetScanRoots();
-  const seenNodes = new Set();
-  const nodes = [];
-  for (const root of scanRoots) {
-    const rootNodes = jobfillQuerySelectorAllDeep(atsSelector, root);
-    for (const n of rootNodes) {
-      if (!seenNodes.has(n)) {
-        seenNodes.add(n);
-        nodes.push(n);
-      }
-    }
+  const nodes = jobfillQuerySelectorAllDeep(atsSelector, document.body || document.documentElement);
+  for (const [id, ref] of _global._jobfillElements) {
+    if (!ref.deref()?.isConnected) _global._jobfillElements.delete(id);
   }
   const fields = [];
   const radioGroups = new Map();
 
 
   for (const el of nodes) {
-    if (el.disabled || el.readOnly) continue;
+    if (el.disabled || el.readOnly || el.closest("[role=search]")) continue;
+    if (el.type === "search" && !el.hasAttribute("aria-controls")) continue;
     if (el.tagName === "BUTTON") {
       const isCombobox =
         el.getAttribute("role") === "combobox" ||
         el.getAttribute("aria-haspopup") === "listbox" ||
-        el.getAttribute("role") === "checkbox" ||
+        ["checkbox", "switch"].includes(el.getAttribute("role")) ||
         el.getAttribute("role") === "radio" ||
         /dropdown|select/i.test(el.getAttribute("data-automation-id") || "");
       if (!isCombobox) continue;
-    } else if (el.type && ["hidden", "submit", "button", "reset", "image"].includes(el.type)) {
+    } else if (el.type && ["hidden", "submit", "button", "reset", "image", "password", "color", "range"].includes(el.type)) {
       continue;
     }
+    if (el.closest("[inert], [hidden], [aria-disabled='true'], [aria-readonly='true']")) continue;
+    if (/(?:^|\s)(?:one-time-code|current-password|new-password|cc-\S+)(?:\s|$)/i.test(el.autocomplete || "")) continue;
     if (!jobfillIsVisible(el)) continue;
 
     if (!_global._jobfillFieldIds.has(el)) {
       _global._jobfillFieldIds.set(el, `jobfill-${++_global._jobfillFieldSequence}`);
     }
     const id = _global._jobfillFieldIds.get(el);
-    el.setAttribute("data-jobfill-id", id);
+    if (!_global._jobfillElements.has(id)) _global._jobfillElements.set(id, new WeakRef(el));
+    if (el.getAttribute("data-jobfill-id") !== id) el.setAttribute("data-jobfill-id", id);
 
     const label = jobfillFindLabel(el);
     let matchType;
@@ -637,7 +535,7 @@ function jobfillScanFields() {
       matchType = "select";
     } else if (el.type === "radio" || el.getAttribute("role") === "radio") {
       matchType = "radio";
-    } else if (el.type === "checkbox" || el.getAttribute("role") === "checkbox") {
+    } else if (el.type === "checkbox" || ["checkbox", "switch"].includes(el.getAttribute("role"))) {
       matchType = "checkbox";
     } else if (el.type === "file") {
       const isResume = /resume|cv|curriculum\s*vitae/i.test(label || el.name || el.id || "");
@@ -653,14 +551,14 @@ function jobfillScanFields() {
     } else if (
       el.getAttribute("role") === "combobox" ||
       el.getAttribute("aria-haspopup") === "listbox" ||
-      el.getAttribute("role") === "searchbox" ||
+      (el.getAttribute("role") === "searchbox" && el.hasAttribute("aria-controls")) ||
       /dropdown|select/i.test(el.getAttribute("data-automation-id") || "")
     ) {
       matchType = "combobox";
     } else if (el.tagName === "TEXTAREA") {
       const maxLen = el.maxLength && el.maxLength > 0 ? el.maxLength : Infinity;
       matchType = maxLen <= 120 || el.rows <= 2 ? "textarea-short" : "textarea-long";
-    } else if (el.hasAttribute("contenteditable") || el.getAttribute("role") === "textbox") {
+    } else if (el.isContentEditable && !("value" in el)) {
       matchType = "textarea-long";
     } else {
       matchType = el.type || "text";
@@ -682,7 +580,7 @@ function jobfillScanFields() {
           const groupLabel =
             groupContainer.getAttribute("aria-label") ||
             (groupContainer.getAttribute("aria-labelledby") &&
-              document.getElementById(groupContainer.getAttribute("aria-labelledby"))?.textContent);
+              groupContainer.getAttribute("aria-labelledby").split(/\s+/).map(id => el.getRootNode().getElementById(id)?.textContent).filter(Boolean).join(" "));
           if (groupLabel) groupQuestion = groupLabel.trim();
         }
       }
@@ -696,14 +594,22 @@ function jobfillScanFields() {
 
     // Handle Radio Buttons: Group by name or group container
     if (matchType === "radio") {
+      if (!groupQuestion) {
+        const question = el.closest("[role=listitem], [data-params]")?.querySelector("[role=heading], legend");
+        groupQuestion = question?.textContent.trim() || "";
+      }
+      const groupScope = el.closest("[role=radiogroup], fieldset, [role=listitem]") || el.form || el.getRootNode();
       const groupKey = el.name
         ? `name:${el.name}`
+        : groupScope.matches?.("[role=radiogroup]") ? "group"
         : groupQuestion
         ? `q:${groupQuestion}`
         : `id:${id}`;
-      if (!radioGroups.has(groupKey)) {
-        radioGroups.set(groupKey, {
-          id: `jobfill-group-${groupKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+      if (!radioGroups.has(groupScope)) radioGroups.set(groupScope, new Map());
+      const scopedGroups = radioGroups.get(groupScope);
+      if (!scopedGroups.has(groupKey)) {
+        scopedGroups.set(groupKey, {
+          id: "jobfill-group-" + id,
           tag: "radiogroup",
           matchType: "radio-group",
           groupQuestion: groupQuestion,
@@ -712,11 +618,11 @@ function jobfillScanFields() {
           options: [],
         });
       }
-      const grp = radioGroups.get(groupKey);
+      const grp = scopedGroups.get(groupKey);
       grp.options.push({
         id,
-        label: label || el.value || `Option ${grp.options.length + 1}`,
-        value: el.value || "",
+        label: el.getAttribute("aria-label") || el.getAttribute("data-value") || label || el.value || `Option ${grp.options.length + 1}`,
+        value: el.getAttribute("data-value") || el.value || "",
       });
       continue;
     }
@@ -735,19 +641,20 @@ function jobfillScanFields() {
       maxLength,
       placeholder: el.getAttribute("placeholder") || "",
       name: el.getAttribute("name") || "",
+      elementId: el.id || "",
     };
 
     if (matchType === "select") {
-      field.options = Array.from(el.options)
+      field.options = Array.from(el.options).filter(opt => !opt.disabled && !opt.closest("optgroup[disabled]"))
         .map((o) => o.textContent.trim())
         .filter(Boolean);
     }
     if (matchType === "combobox") {
       const listId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
       if (listId) {
-        const listEl = document.getElementById(listId);
+        const listEl = el.getRootNode().getElementById(listId) || document.getElementById(listId);
         if (listEl) {
-          field.options = Array.from(listEl.querySelectorAll("[role='option'], li, div"))
+          field.options = Array.from(listEl.querySelectorAll("[role='option'], li, [data-automation-id*=menuItem]"))
             .map((o) => o.textContent.trim())
             .filter(Boolean);
         }
@@ -761,8 +668,8 @@ function jobfillScanFields() {
   }
 
   // Append composite radio groups into scanned fields
-  for (const grp of radioGroups.values()) {
-    fields.push(grp);
+  for (const scopedGroups of radioGroups.values()) {
+    fields.push(...scopedGroups.values());
   }
 
   return fields;
@@ -778,7 +685,7 @@ function jobfillIsVisible(el) {
   const isCheckOrRadio =
     el.type === "checkbox" ||
     el.type === "radio" ||
-    el.getAttribute("role") === "checkbox" ||
+    ["checkbox", "switch"].includes(el.getAttribute("role")) ||
     el.getAttribute("role") === "radio";
   const isFileInput = el.type === "file";
 
@@ -824,7 +731,7 @@ function jobfillFindLabel(el) {
   if (labelledBy) {
     const ids = labelledBy.split(/\s+/);
     const text = ids
-      .map((id) => document.getElementById(id)?.textContent?.trim())
+      .map((id) => el.getRootNode().getElementById(id)?.textContent?.trim())
       .filter(Boolean)
       .join(" ");
     if (text) return text;
@@ -834,10 +741,19 @@ function jobfillFindLabel(el) {
   const ariaLabel = el.getAttribute("aria-label");
   if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
 
+  if (el.labels?.length) {
+    const names = Array.from(el.labels, label => {
+      const copy = label.cloneNode(true);
+      copy.querySelectorAll("input, select, textarea, button").forEach(node => node.remove());
+      return copy.textContent.trim();
+    }).filter(Boolean);
+    if (names.length) return names.join(" ");
+  }
+
   // 4. label[for="id"]
   if (el.id) {
     try {
-      const forLabel = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      const forLabel = el.getRootNode().querySelector(`label[for="${CSS.escape(el.id)}"]`);
       if (forLabel && forLabel.textContent.trim()) return forLabel.textContent.trim();
     } catch (_) {}
   }
@@ -866,6 +782,7 @@ function jobfillFindLabel(el) {
   let hops = 0;
   while (node && hops < 3) {
     const text = node.textContent && node.textContent.trim();
+    if (node.matches("input, select, textarea, button, label[for]") || node.querySelector("input, select, textarea")) break;
     if (text && text.length > 1 && text.length < 150) return text;
     node = node.previousElementSibling;
     hops++;
@@ -882,18 +799,22 @@ function jobfillFindLabel(el) {
     if (cleanAutoId.length > 2) return cleanAutoId;
   }
 
-  return el.getAttribute("placeholder") || el.getAttribute("name") || "";
+  return el.getAttribute("placeholder") || el.name || el.id || (el.type === "email" ? "Email" : el.type === "tel" ? "Phone" : "");
 }
 
 function jobfillHasValue(el, matchType) {
   if (!el) return false;
   if (matchType === "select") {
-    return el.selectedIndex > 0 && String(el.value || "").trim() !== "";
+    return Array.from(el.selectedOptions).some(option => option.value.trim() && !option.disabled && !/^(?:please )?(?:select|choose)(?:\s|$)/i.test(option.textContent.trim()));
+  }
+  if (matchType === "combobox" && !(el instanceof HTMLInputElement)) {
+    const display = el.textContent.trim();
+    return !!display && !/^(?:please )?(?:select|choose|pick|search)\b/i.test(display) && !el.hasAttribute("data-placeholder");
   }
   if (matchType === "radio" || matchType === "checkbox") {
-    return Boolean(el.checked);
+    return el.checked === true || el.getAttribute("aria-checked") === "true";
   }
-  if (el.hasAttribute("contenteditable") || el.getAttribute("role") === "textbox") {
+  if (el.isContentEditable && !("value" in el)) {
     return (el.textContent || "").trim().length > 0;
   }
   return String(el.value || "").trim().length > 0;
@@ -910,13 +831,14 @@ function jobfillSnapshotField(el, matchType) {
       type: "select",
       value: el.value,
       selectedIndex: el.selectedIndex,
+      selected: el.multiple ? Array.from(el.options, option => option.selected) : null,
     });
   } else if (matchType === "radio" || matchType === "checkbox") {
     window._jobfillSnapshot.set(id, {
       type: "check",
-      checked: el.checked,
+      checked: jobfillHasValue(el, matchType),
     });
-  } else if (el.hasAttribute("contenteditable") || el.getAttribute("role") === "textbox") {
+  } else if (el.isContentEditable && !("value" in el)) {
     window._jobfillSnapshot.set(id, {
       type: "contenteditable",
       text: el.textContent,
@@ -931,112 +853,66 @@ function jobfillSnapshotField(el, matchType) {
 
 // ---------- Field Filling & Value Verification (with React & ATS Support) ----------
 
-function jobfillFillCustomDropdown(el, targetValue, field) {
-  try {
-    const valStr = String(targetValue).trim().toLowerCase();
-
-    // Check if element already shows the desired value
-    if (el.textContent && el.textContent.trim().toLowerCase().includes(valStr)) {
-      return true;
-    }
-
-    el.focus();
-    el.click();
-
-    // Workday and Radix UI render listbox either via aria-controls or in a body portal
-    const listId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-    let listEl = listId ? document.getElementById(listId) : null;
-
-    if (!listEl) {
-      listEl = document.querySelector(
-        "[role='listbox'], ul[data-automation-id*='menu'], div[data-uxi-element-id*='select'], .select__menu, [data-radix-popper-content-wrapper]"
-      );
-    }
-
-    if (listEl) {
-      const options = Array.from(
-        listEl.querySelectorAll("[role='option'], li, div[data-automation-id*='menuItem'], button")
-      );
-
-      const matched = options.find((opt) => {
-        const text = opt.textContent.trim().toLowerCase();
-        return text === valStr || text.includes(valStr) || valStr.includes(text);
-      });
-
-      if (matched) {
-        matched.click();
-        matched.dispatchEvent(new Event("click", { bubbles: true }));
-        return true;
-      }
-    }
-
-    el.setAttribute("aria-label", String(targetValue));
-    return true;
-  } catch (err) {
-    console.warn("JobFill custom dropdown interaction:", err);
-    return false;
+async function jobfillChooseRadio(field, el) {
+  if (!el) return false;
+  for (const option of field.options) {
+    jobfillSnapshotField(jobfillFindElement(option.id), "radio");
   }
-}
-
-function jobfillSelectOptionFromOpenPopup(targetValue) {
-  try {
-    const valStr = String(targetValue).trim().toLowerCase();
-    const popup = document.querySelector(
-      "[role='listbox']:not([aria-hidden='true']), ul[data-automation-id*='menu'], .select__menu, div[data-uxi-element-id*='popup'], [data-radix-popper-content-wrapper]"
-    );
-    if (!popup) return false;
-
-    const items = Array.from(popup.querySelectorAll("[role='option'], li, div[data-automation-id*='menuItem']"));
-    const match = items.find((item) => {
-      const text = item.textContent.trim().toLowerCase();
-      return text === valStr || (valStr.length > 2 && text.includes(valStr)) || (text.length > 2 && valStr.includes(text));
-    });
-
-    if (match) {
-      match.click();
-      return true;
-    }
-  } catch (_) {}
+  if (jobfillHasValue(el, "radio")) return true;
+  el.click();
+  if (jobfillHasValue(el, "radio")) return true;
+  // Some controlled ARIA groups publish their selected state after rendering.
+  for (let attempt = 0; attempt < 4 && el.isConnected; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 40));
+    if (jobfillHasValue(el, "radio")) return true;
+  }
   return false;
 }
 
-function jobfillWaitForPopupAndSelect(targetValue, maxWaitMs = 600) {
-  if (jobfillSelectOptionFromOpenPopup(targetValue)) {
-    return Promise.resolve(true);
+async function jobfillFillCustomDropdown(el, value) {
+  const tree = el.getRootNode();
+  const normalize = text => String(text || "").trim().toLowerCase();
+  const target = normalize(value);
+  if (!target) return false;
+  const popupSelector = "[role=listbox], .select__menu, [data-radix-popper-content-wrapper]";
+  const visible = node => node.getClientRects().length && !node.closest("[aria-hidden=true]");
+  const menus = () => [...new Set([...tree.querySelectorAll(popupSelector), ...(tree === document ? [] : document.querySelectorAll(popupSelector))])].filter(visible);
+  const previous = new Set(menus());
+  const editable = el instanceof HTMLInputElement;
+  const initial = el.value;
+  el.focus();
+  if (el.getAttribute("aria-expanded") !== "true") el.click();
+  if (editable) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   }
-  return new Promise((resolve) => {
-    let resolved = false;
-    let observer = null;
-    const cleanup = (result) => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timer);
-      if (observer) {
-        observer.disconnect();
-        observer = null;
-      }
-      resolve(result);
-    };
-
-    observer = new MutationObserver(() => {
-      if (jobfillSelectOptionFromOpenPopup(targetValue)) {
-        cleanup(true);
-      }
-    });
-
-    const timer = setTimeout(() => {
-      cleanup(jobfillSelectOptionFromOpenPopup(targetValue));
-    }, maxWaitMs);
-
-    try {
-      observer.observe(document.body || document.documentElement, {
-        childList: true,
-        subtree: true,
-      });
-    } catch (_) {
-      cleanup(false);
+  const deadline = performance.now() + 700;
+  do {
+    const ids = (el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "").split(/\s+/);
+    let menu = ids.map(id => tree.getElementById(id) || document.getElementById(id)).find(node => node && visible(node));
+    if (!menu && !ids.some(Boolean)) {
+      const opened = menus().filter(node => !previous.has(node));
+      if (opened.length === 1) menu = opened[0];
     }
-  });
+    const options = Array.from(menu?.querySelectorAll("[role=option], li, [data-automation-id*=menuItem]") || []);
+    const matches = options.filter(node => visible(node) && !node.matches(":disabled,[aria-disabled=true]") &&
+      normalize(node.textContent) === target);
+    if (matches.length === 1) {
+      const option = matches[0];
+      option.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return option.getAttribute("aria-selected") === "true" ||
+        (!editable && normalize(el.textContent) === target) ||
+        ((!option.isConnected || !visible(option) || el.getAttribute("aria-expanded") === "false") &&
+          (!editable || !el.value || normalize(el.value) === target));
+    }
+    await new Promise(resolve => setTimeout(resolve, 35));
+  } while (el.isConnected && performance.now() < deadline);
+  if (editable && el.value === String(value)) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, initial);
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  }
+  return false;
 }
 
 function jobfillFillField(field, value) {
@@ -1044,13 +920,22 @@ function jobfillFillField(field, value) {
   if (!el) return false;
 
   if (field.matchType === "select") {
+    if (el.multiple) {
+      const options = Array.from(el.options);
+      const exact = options.some(opt => opt.text.trim().toLowerCase() === String(value).trim().toLowerCase());
+      const values = Array.isArray(value) ? value : exact ? [value] : String(value).split(/[,;]/);
+      const chosen = values.map(term => options.find(opt => !opt.disabled && !opt.closest("optgroup[disabled]") &&
+        [opt.text, opt.value].some(label => label.trim().toLowerCase() === String(term).trim().toLowerCase())));
+      if (!chosen.length || chosen.some(opt => !opt)) return false;
+      options.forEach(opt => { opt.selected = chosen.includes(opt); });
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      return chosen.every(opt => opt.selected);
+    }
     const valTrimmed = String(value).trim().toLowerCase();
-    const match = Array.from(el.options).find(
-      (o) =>
-        o.textContent.trim().toLowerCase() === valTrimmed ||
-        o.value.trim().toLowerCase() === valTrimmed ||
-        (valTrimmed.length > 2 && o.textContent.trim().toLowerCase().includes(valTrimmed)) ||
-        (o.textContent.trim().length > 2 && valTrimmed.includes(o.textContent.trim().toLowerCase()))
+    const match = Array.from(el.options).find(option =>
+      !option.disabled && !option.closest("optgroup[disabled]") &&
+      (option.textContent.trim().toLowerCase() === valTrimmed || option.value.trim().toLowerCase() === valTrimmed)
     );
     if (match) {
       el.selectedIndex = match.index;
@@ -1069,32 +954,7 @@ function jobfillFillField(field, value) {
   }
 
   if (field.matchType === "combobox") {
-    // 1. If element is a button or custom dropdown trigger (Workday / Radix / Ashby)
-    if (el.tagName === "BUTTON" || (el.tagName === "DIV" && el.getAttribute("role") === "combobox")) {
-      return jobfillFillCustomDropdown(el, value, field);
-    }
-
-    // 2. If element is a searchable input (React Select, Downshift, Workday Searchbox)
-    el.focus();
-    const proto = HTMLInputElement.prototype;
-    const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-    if (nativeSetter) nativeSetter.call(el, value);
-    else el.value = value;
-
-    const tracker = el._valueTracker;
-    if (tracker) tracker.setValue("");
-
-    el.dispatchEvent(new Event("focus", { bubbles: true }));
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" }));
-    el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
-    el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter" }));
-
-    // Check if an options popup list appeared (e.g. Workday searchbox popup, React-select menu, Radix)
-    jobfillWaitForPopupAndSelect(value);
-
-    return true;
+    return jobfillFillCustomDropdown(el, value);
   }
 
   if (field.matchType === "date" || field.matchType === "month") {
@@ -1112,7 +972,7 @@ function jobfillFillField(field, value) {
 
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    return el.value === formatted || Boolean(el.value);
+    return Boolean(formatted) && el.value === formatted && el.validity.valid;
   }
 
   if (field.matchType === "radio" || field.matchType === "checkbox") {
@@ -1160,92 +1020,29 @@ function jobfillFillField(field, value) {
     }
 
     if (shouldCheck) {
-      // If ARIA button/div
-      if (el.getAttribute("role") === "checkbox" || el.getAttribute("role") === "radio") {
-        el.setAttribute("aria-checked", "true");
-        el.click();
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-        return true;
-      }
-
-      if (!el.checked) el.click();
-      el.checked = true;
-      const nativeSetter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "checked"
-      )?.set;
-      if (nativeSetter) nativeSetter.call(el, true);
-
-      const tracker = el._valueTracker;
-      if (tracker) tracker.setValue("");
-
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-      el.dispatchEvent(new Event("click", { bubbles: true }));
-
-      // If styled checkbox wrapped in label (Workday / Tailwind)
-      const parentLabel = el.closest("label");
-      if (parentLabel && !el.checked) {
-        parentLabel.click();
-      }
-
-      return el.checked === true || Boolean(el.getAttribute("aria-checked") === "true");
+      if (!jobfillHasValue(el, field.matchType)) el.click();
+      return jobfillHasValue(el, field.matchType);
     }
     return false;
   }
 
-  if (el.hasAttribute("contenteditable") || el.getAttribute("role") === "textbox") {
-    el.textContent = value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    return (el.textContent || "").trim() === String(value).trim();
-  }
-
-  // React / Vue / Angular controlled input prototype setter bypass
-  const proto =
-    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-  if (nativeSetter) {
-    nativeSetter.call(el, value);
+  const text = String(value);
+  const editable = el.isContentEditable && !("value" in el);
+  if (!editable && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return false;
+  if (el.maxLength >= 0 && text.length > el.maxLength) return false;
+  const inputEvent = { bubbles: true, composed: true, data: text, inputType: "insertText" };
+  if (!el.dispatchEvent(new InputEvent("beforeinput", { ...inputEvent, cancelable: true }))) return false;
+  if (editable) {
+    el.textContent = text;
   } else {
-    el.value = value;
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, text);
   }
-
-  // React 15/16/17/18 Value Tracker Reset (Crucial for React ATS forms!)
-  const tracker = el._valueTracker;
-  if (tracker) {
-    tracker.setValue("");
-  }
-
-  el.dispatchEvent(new Event("focus", { bubbles: true }));
-  try {
-    el.dispatchEvent(
-      new InputEvent("beforeinput", {
-        bubbles: true,
-        cancelable: true,
-        inputType: "insertText",
-        data: String(value),
-      })
-    );
-  } catch (_) {}
-  try {
-    el.dispatchEvent(
-      new InputEvent("input", {
-        bubbles: true,
-        cancelable: true,
-        inputType: "insertText",
-        data: String(value),
-      })
-    );
-  } catch (_) {
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  el.dispatchEvent(new Event("blur", { bubbles: true }));
-
+  el.dispatchEvent(new InputEvent("input", inputEvent));
+  el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  if (editable) return el.textContent === text;
   // Verify that the element accepted the new value
-  return el.value === String(value);
+  return el.value === String(value) && el.validity?.valid !== false;
 }
 
 function jobfillFillFile(field, fileData) {
@@ -1286,7 +1083,7 @@ function jobfillFindVisibleUploadTrigger(fileInputEl) {
   // 1. Check for label[for="id"]
   if (fileInputEl.id) {
     try {
-      const lbl = document.querySelector(`label[for="${CSS.escape(fileInputEl.id)}"]`);
+      const lbl = el.getRootNode().querySelector(`label[for="${CSS.escape(fileInputEl.id)}"]`);
       if (lbl && lbl.getBoundingClientRect().height > 0) return lbl;
     } catch (_) {}
   }
@@ -1451,6 +1248,7 @@ function jobfillCreateBadge() {
   let totals = null;
   let current = null;
   let nextStep = null;
+  let attachedResume = "";
   let noticeTimer;
   let position;
   let drag;
@@ -1492,7 +1290,7 @@ function jobfillCreateBadge() {
     ui.attachment.hidden = !file;
     if (file) {
       ui.attachTitle.textContent = file.photo ? "Attach profile photo?" : "Attach resume?";
-      ui.filename.textContent = file.data.filename || file.data.role || "Selected file";
+      ui.filename.textContent = [file.data.filename || file.data.role || "Selected file", file.data.explanation].filter(Boolean).join(" · ");
       ui.brief.textContent = "File to attach";
     }
     ui.step.hidden = !nextStep || !!file || !!current;
@@ -1629,6 +1427,7 @@ function jobfillCreateBadge() {
     if (!file) return;
     const source = file.photo ? "rule" : "ai";
     if (jobfillFillFile(file.field, file.data)) {
+      if (!file.photo) attachedResume = file.data.filename || file.data.role;
       jobfillMarkFilled(file.field, source);
       if (totals) totals[source]++;
       else pendingFileCounts[source]++;
@@ -1669,7 +1468,7 @@ function jobfillCreateBadge() {
     ui.log.disabled = true;
     ui.log.textContent = "Logging…";
     try {
-      const result = await chrome.runtime.sendMessage({ action: "logApplication", application: jobfillExtractAppInfo() });
+      const result = await chrome.runtime.sendMessage({ action: "logApplication", application: { ...jobfillExtractAppInfo(), selectedResume: attachedResume } });
       if (!result?.ok) throw new Error();
       ui.log.textContent = "Application logged";
       notify("Saved to Job Tracker");
@@ -1816,13 +1615,16 @@ function jobfillUndoFill() {
     if (state.type === "select") {
       el.value = state.value;
       el.selectedIndex = state.selectedIndex;
+      if (state.selected) Array.from(el.options).forEach((opt, i) => { opt.selected = !!state.selected[i]; });
     } else if (state.type === "check") {
-      el.checked = state.checked;
+      if ("checked" in el) el.checked = state.checked;
+      else if (jobfillHasValue(el, "checkbox") !== state.checked) el.click();
     } else if (state.type === "contenteditable") {
       el.textContent = state.text;
     } else {
       const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) continue;
       if (setter) setter.call(el, state.value);
       else el.value = state.value;
     }
@@ -1852,8 +1654,7 @@ function jobfillCollectUserInputs(fields) {
     const userEdited = el.getAttribute("data-jobfill-user-edited") === "true";
     let val = "";
     if (field.matchType === "select") {
-      const opt = el.options[el.selectedIndex];
-      val = opt ? opt.textContent.trim() : "";
+      val = Array.from(el.selectedOptions, opt => opt.text.trim()).join(", ");
     } else if (field.matchType === "radio" || field.matchType === "checkbox") {
       val = el.checked ? "yes" : "";
     } else if (el.hasAttribute("contenteditable")) {
@@ -1942,10 +1743,10 @@ function jobfillExtractJobContext() {
   for (const sel of candidates) {
     const el = document.querySelector(sel);
     if (el && el.textContent && el.textContent.trim().length > 200) {
-      return jobfillTruncate(el.textContent.trim(), 3000);
+      return jobfillTruncate(document.title + "\n" + el.textContent.trim(), 4000);
     }
   }
-  return jobfillTruncate(document.body.innerText || "", 1500);
+  return jobfillTruncate(document.title + "\n" + (document.body.innerText || ""), 2000);
 }
 
 function jobfillExtractAppInfo() {

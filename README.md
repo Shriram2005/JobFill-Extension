@@ -17,8 +17,8 @@ A privacy-focused Chrome Extension (Manifest V3) that intelligently auto-populat
 - Filter by status, search by company or role, manage follow-up dates, and export records as CSV.
 
 ### 3. AI Cover Letter & Custom Question Generator
-- Drafts targeted cover letters and application essays in seconds.
-- Tone selection (Professional, Enthusiastic, Confident, Concise) and length controls (Short ~150 words, Medium ~300 words, Detailed ~450 words).
+- Draft answers to application questions, practice interview stories, revise existing text, or prepare cover letters.
+- Select a tracked job, add your own example, set a word limit, and reopen saved drafts for revision.
 - **Strictly fact-grounded**: Never fabricates skills, dates, or experience outside your verified profile.
 
 ### 4. Import Profile Directly from Resume
@@ -43,8 +43,7 @@ A privacy-focused Chrome Extension (Manifest V3) that intelligently auto-populat
 - Error logs automatically redact potential key leaks.
 
 ### 8. Interactive Resume Attachment
-- Compares job requirements against your uploaded PDF resumes.
-- Provides match explanation and matching/missing skills.
+- Ranks your saved PDFs locally using the posting text, target roles, filenames, and skills. Add skills manually or use **Extract skills with Gemini** on an uploaded PDF.
 - Explicitly prompts you to approve attaching the resume file to the application form.
 
 ---

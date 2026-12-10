@@ -473,17 +473,19 @@
       <!-- 4. AI WRITING ASSISTANT -->
       <section id="tab-writer" class="tab-pane">
         <div class="pane-header">
-          <h2>AI Writing Assistant</h2>
-          <p>Generate job-specific cover letters and custom application answers grounded strictly in your profile.</p>
+          <h2>Application writing desk</h2>
+          <p>Draft an answer, practice an interview story, or improve something you already wrote.</p>
         </div>
 
         <div class="section-card">
           <div class="grid-2">
             <div class="field">
-              <label for="writerMode">Generation Mode</label>
+              <label for="writerMode">What are you working on?</label>
               <select id="writerMode" class="select-filter" style="width: 100%;">
-                <option value="cover_letter">Tailored Cover Letter</option>
-                <option value="question">Custom Application Question Answer</option>
+                <option value="question">Answer an application question</option>
+                <option value="story">Prepare an interview story</option>
+                <option value="revise">Improve my draft</option>
+                <option value="cover_letter">Write a cover letter</option>
               </select>
             </div>
             <div class="field">
@@ -508,8 +510,10 @@
             </div>
           </div>
 
+          <div class="field" style="margin-top:14px"><label for="writerNotes">Your example or achievements</label><textarea id="writerNotes" rows="2" placeholder="What did you do, and what changed?"></textarea></div>
+          <div class="field hidden" id="revisionRow"><label for="revisionInput">Draft to improve</label><textarea id="revisionInput" rows="5"></textarea></div>
           <div class="field" style="margin-top: 14px;" id="questionFieldRow">
-            <label for="writerQuestion">Application Question (Optional for Cover Letter)</label>
+            <label for="writerQuestion">Question or prompt</label>
             <input type="text" id="writerQuestion" placeholder="e.g. Why are you interested in joining Acme Cloud?" />
           </div>
 
@@ -518,13 +522,9 @@
             <textarea id="writerJobDesc" rows="4" placeholder="Paste the job description or key responsibilities here..."></textarea>
           </div>
 
-          <div class="field" style="margin-top: 14px;">
-            <label for="writerLength">Target Length</label>
-            <div class="tag-row">
-              <button type="button" class="preset-pill writer-len-btn" data-len="short">Short (~150 words)</button>
-              <button type="button" class="preset-pill writer-len-btn active" data-len="medium">Medium (~300 words)</button>
-              <button type="button" class="preset-pill writer-len-btn" data-len="detailed">Detailed (~450 words)</button>
-            </div>
+          <div class="grid-2" style="margin-top:14px">
+            <div class="field"><label for="writingJob">Use a tracked job</label><select id="writingJob" class="select-filter"><option value="">Choose a job</option></select></div>
+            <div class="field"><label for="wordBudget">Word limit</label><input type="number" id="wordBudget" min="20" max="600" value="150" required></div>
           </div>
 
           <div class="button-row" style="margin-top: 20px;">
@@ -536,16 +536,18 @@
           </div>
         </div>
 
+        <div class="section-card field"><label for="draftLibrary">Reopen a saved draft</label><select id="draftLibrary" class="select-filter"><option value="">Choose a draft</option></select></div>
         <!-- Output Card -->
         <div class="output-card hidden" id="writerOutputCard">
           <div class="output-header">
             <span class="word-count" id="writerWordCount">0 words</span>
             <div style="display: flex; gap: 8px;">
+              <button id="reviseWriterBtn" class="btn-subtle">Revise this draft</button>
               <button id="copyWriterBtn" class="btn-subtle">Copy to clipboard</button>
               <button id="saveDraftBtn" class="btn-subtle">Save to drafts</button>
             </div>
           </div>
-          <textarea id="writerOutputText" class="writer-textarea"></textarea>
+          <textarea aria-label="Your editable draft" id="writerOutputText" class="writer-textarea"></textarea>
         </div>
       </section>
 
@@ -564,6 +566,7 @@
             <input type="text" id="resumeRole" placeholder="e.g. Senior Frontend, Android Specialist, Full-Stack" />
           </div>
 
+          <div class="field"><label for="resumeSkills">Skills highlighted in this version</label><input id="resumeSkills" type="text" placeholder="Kotlin, Android, Compose"></div>
           <div class="dropzone" id="resumeDropzone" role="button" tabindex="0" aria-label="Choose resume file" style="margin-top: 14px;">
             <input type="file" id="resumeFile" accept="application/pdf" class="hidden" />
             <div class="dropzone-inner">

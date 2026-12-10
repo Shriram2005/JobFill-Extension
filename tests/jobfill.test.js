@@ -454,19 +454,27 @@ it("should match Workday automation IDs and common ATS screening questions", () 
 
   // Common ATS screening questions
   const prevEmp = { id: "s1", matchType: "text", label: "Have you previously worked or been employed by our company?" };
-  assert.strictEqual(rules.jobfillMatchField(prevEmp, mockProfile), "No");
+  assert.strictEqual(rules.jobfillMatchField(prevEmp, mockProfile), null);
 
   const relatives = { id: "s2", matchType: "text", label: "Do you have any relatives or family members employed here?" };
-  assert.strictEqual(rules.jobfillMatchField(relatives, mockProfile), "No");
+  assert.strictEqual(rules.jobfillMatchField(relatives, mockProfile), null);
 
   const nonCompete = { id: "s3", matchType: "text", label: "Are you subject to any active non-compete or restrictive covenant?" };
-  assert.strictEqual(rules.jobfillMatchField(nonCompete, mockProfile), "No");
+  assert.strictEqual(rules.jobfillMatchField(nonCompete, mockProfile), null);
 
   const bgConsent = { id: "s4", matchType: "text", label: "Do you consent to a standard pre-employment background check?" };
-  assert.strictEqual(rules.jobfillMatchField(bgConsent, mockProfile), "Yes");
+  assert.strictEqual(rules.jobfillMatchField(bgConsent, mockProfile), null);
 
   const latinoQ = { id: "s5", matchType: "text", label: "Are you Hispanic or Latino?" };
-  assert.strictEqual(rules.jobfillMatchField(latinoQ, mockProfile), "No");
+  assert.strictEqual(rules.jobfillMatchField(latinoQ, mockProfile), null);
+});
+
+it("uses scoped autocomplete and leaves missing profile facts unanswered", () => {
+  const field = { matchType: "text", autocomplete: "section-applicant shipping given-name" };
+  assert.strictEqual(rules.jobfillMatchField(field, mockProfile), "Alex");
+  for (const label of ["Gender", "Pronouns", "Phone country code", "Notice period", "Visa sponsorship"]) {
+    assert.strictEqual(rules.jobfillMatchField({ matchType: "text", label }, {}), null, label);
+  }
 });
 
 // 13. Floating Popups & Toolbars UI/UX Logic Tests
@@ -579,6 +587,18 @@ it("should reject empty resume import input without file or sufficient text", as
     () => background.handleParseResumeToProfile({ resumeText: "too short", resumeFile: null }),
     /upload a resume file or paste at least 50 characters/i
   );
+});
+
+it("ranks resumes from posting evidence and explains ties", () => {
+  const resumes = [
+    { id: "a", role: "Engineer", filename: "api.pdf", skills: ["Java"] },
+    { id: "b", role: "Engineer", filename: "web.pdf", skills: ["JavaScript"] },
+  ];
+  const ranked = background.rankResumes(resumes, "JavaScript engineer");
+  assert.strictEqual(ranked[0].resume.id, "b");
+  assert.match(ranked[0].explanation, /javascript/i);
+  assert.match(background.rankResumes(resumes, "Engineer")[0].explanation, /tied/i);
+  assert.match(background.rankResumes(resumes, "Nurse")[0].explanation, /no matching/i);
 });
 
 console.log("==========================================");

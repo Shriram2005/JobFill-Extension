@@ -54,7 +54,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
     return true;
   }
   if (message.action === "logApplication") {
-    handleLogApplication(message.application)
+    queueTrackerWrite(() => handleLogApplication(message.application))
       .then((saved) => sendResponse({ ok: true, application: saved }))
       .catch((err) => sendResponse({ ok: false, error: sanitizeErrorMessage(err.message) }));
     return true;
@@ -66,7 +66,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
     return true;
   }
   if (message.action === "deleteApplication") {
-    handleDeleteApplication(message.id)
+    queueTrackerWrite(() => handleDeleteApplication(message.id))
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ error: sanitizeErrorMessage(err.message) }));
     return true;
@@ -234,16 +234,7 @@ function validateFieldMapping(rawMapping, fields) {
     // Dropdown / Select / Combobox validation
     if ((field.matchType === "select" || field.matchType === "combobox") && Array.isArray(field.options) && field.options.length > 0) {
       const targetLower = valStr.toLowerCase();
-      // 1. Exact match
-      let matchedOption = field.options.find((opt) => opt.trim().toLowerCase() === targetLower);
-      // 2. Contains match
-      if (!matchedOption) {
-        matchedOption = field.options.find(
-          (opt) =>
-            opt.toLowerCase().includes(targetLower) ||
-            targetLower.includes(opt.toLowerCase())
-        );
-      }
+      const matchedOption = field.options.find(opt => opt.trim().toLowerCase() === targetLower);
       if (matchedOption) {
         validated[id] = matchedOption;
       } else {
@@ -263,9 +254,9 @@ function validateFieldMapping(rawMapping, fields) {
       } else if (Array.isArray(field.options)) {
         const matched = field.options.find((o) => {
           const optText = typeof o === "string" ? o : o.label || o.value || "";
-          return optText.toLowerCase() === lower || optText.toLowerCase().includes(lower) || lower.includes(optText.toLowerCase());
+          return optText.trim().toLowerCase() === lower || String(o.value || "").trim().toLowerCase() === lower;
         });
-        validated[id] = matched ? (typeof matched === "string" ? matched : matched.label || matched.value) : valStr;
+        validated[id] = matched ? (typeof matched === "string" ? matched : matched.label || matched.value) : JOBFILL_DEFAULTS.NEEDS_INPUT_TOKEN;
       } else {
         validated[id] = valStr;
       }
@@ -366,14 +357,14 @@ async function handleWriteAnswer(question, profile, jobContext) {
 /**
  * AI Cover Letter and Application Answer Generator
  */
-async function handleGenerateCoverLetter({ mode, company, role, jobDescription, tone, length, customPrompt, profile }) {
+async function handleGenerateCoverLetter({ mode, company, role, jobDescription, tone, length, customPrompt, profile, notes, draft, wordLimit }) {
   const { writingModel } = await getConfig();
   const sanitizedProfile = minimizeProfileForAI(profile);
 
   const lengthInstructions = {
     short: "Keep it under 150 words. Punchy, focused, and immediately impactful.",
-    medium: "Target around 250-300 words. 3-4 structured paragraphs covering motivation, key experience, and culture fit.",
-    detailed: "Target around 400-450 words. Comprehensive cover letter with detailed achievement highlights and tailored company alignment."
+    medium: "Target around 250-300 words. Use a structure appropriate to the task.",
+    detailed: "Target around 400-450 words. Develop the example with relevant detail."
   }[length || "medium"] || "Target around 250-300 words.";
 
   const toneInstructions = {
@@ -383,29 +374,16 @@ async function handleGenerateCoverLetter({ mode, company, role, jobDescription, 
     concise: "No fluff, straight to the point, data and skills driven."
   }[tone || "professional"] || "Polished and professional.";
 
-  const isQuestion = mode === "question";
-  const system = [
-    isQuestion
-      ? "You are an expert career advisor drafting a response to a specific job application question."
-      : "You are an expert career advisor crafting a high-impact, tailored cover letter for a candidate.",
-    "",
-    "STRICT FACTUAL INTEGRITY RULES:",
-    "- Use ONLY the genuine facts, employers, metrics, and skills present in the candidate's profile JSON.",
-    "- NEVER fabricate experience, tools, certifications, or statistics.",
-    "- Connect the candidate's real achievements directly to the job description requirements.",
-    `- Tone: ${toneInstructions}`,
-    `- Length: ${lengthInstructions}`,
-    "- Write in the first person ('I'). Do not use overly generic cliches.",
-  ].join("\n");
-
-  const userText = JSON.stringify({
-    task: isQuestion ? "Application Question Answer" : "Cover Letter",
-    targetCompany: company || "The Company",
-    targetRole: role || "Target Role",
-    jobDescription: jobDescription || "",
-    specificQuestion: isQuestion ? customPrompt : undefined,
-    candidateProfile: sanitizedProfile,
-  });
+  const tasks = {
+    question: "Answer the specific application question directly. Lead with the answer and substantiate it with a relevant example.",
+    story: "Create an interview practice story with Situation, Task, Action and Result sections. Use only documented details. For missing facts insert a short bracketed question.",
+    revise: "Edit the supplied draft in the candidate's voice. Preserve its meaning, cut vague claims, and flag unsupported claims in brackets.",
+    cover_letter: "Write a short tailored cover letter linking a requirement to a concrete example from the profile."
+  };
+  const system = [tasks[mode] || tasks.question,
+    "Use only the profile and candidate notes as evidence about the person. Never invent metrics or employers. Return only the editable draft.",
+    toneInstructions, Number.isInteger(wordLimit) && wordLimit >= 20 && wordLimit <= 600 ? "Maximum " + wordLimit + " words." : lengthInstructions].join("\n");
+  const userText = JSON.stringify({ company, role, jobDescription, question: customPrompt, candidateNotes: notes, existingDraft: draft, candidateProfile: sanitizedProfile });
 
   const raw = await callGemini({
     model: writingModel,
@@ -513,8 +491,7 @@ function jobfillParseJsonLoose(raw, throwOnError = false) {
 }
 
 /**
- * Intelligent resume selection: compares job context with resume content and skills.
- * Provides matching skills, missing skills, and match explanation.
+ * Returns the highest-ranked stored file and the evidence for its recommendation.
  */
 async function handleChooseResume(jobContext) {
   const { [JOBFILL_DEFAULTS.STORAGE_KEYS.RESUMES]: resumes } = await chrome.storage.local.get(
@@ -522,60 +499,30 @@ async function handleChooseResume(jobContext) {
   );
   if (!resumes || resumes.length === 0) return null;
 
-  if (resumes.length === 1) {
-    return {
-      ...resumes[0],
-      matchScore: 100,
-      explanation: "Default active resume selected.",
-      matchingSkills: [],
-      missingSkills: [],
-    };
-  }
+  const ranked = rankResumes(resumes, jobContext);
+  return { ...ranked[0].resume, explanation: ranked[0].explanation };
+}
 
-  const { mappingModel } = await getConfig();
-  const system = [
-    "You are an assistant helping a candidate pick the best resume for a specific job application.",
-    "Compare the provided job description against the available candidate resumes (including target role and filename).",
-    "Return ONLY a single JSON object with:",
-    "- 'bestResumeId': ID of the best matching resume.",
-    "- 'matchScore': Integer between 0 and 100.",
-    "- 'matchingSkills': Array of key skills matching the job requirements.",
-    "- 'missingSkills': Array of required skills not clearly present in the resume.",
-    "- 'explanation': Brief 1-2 sentence explanation of why this resume is best suited.",
-    "Output raw JSON only.",
-  ].join("\n");
-
-  const resumeList = resumes.map((r) => ({
-    id: r.id,
-    role: r.role,
-    filename: r.filename,
-    skills: r.skills || [],
-  }));
-
-  const userText = JSON.stringify({
-    jobDescription: jobContext || "General Application",
-    availableResumes: resumeList,
-  });
-
-  const raw = await callGemini({
-    model: mappingModel,
-    system,
-    userText,
-    maxTokens: 250,
-    isJson: true,
-  });
-
-  const parsed = jobfillParseJsonLoose(raw);
-  const bestId = parsed.bestResumeId;
-  const match = resumes.find((r) => r.id === bestId) || resumes[0];
-
-  return {
-    ...match,
-    matchScore: parsed.matchScore || 85,
-    matchingSkills: parsed.matchingSkills || [],
-    missingSkills: parsed.missingSkills || [],
-    explanation: parsed.explanation || `Best match for ${match.role}`,
-  };
+// Rank saved files for the attachment suggestion.
+function rankResumes(resumes, context) {
+  const tokens = value => String(value || "").normalize("NFKC").toLowerCase()
+    .replace(/front[ -]end/g, "frontend").replace(/back[ -]end/g, "backend")
+    .match(/[\p{L}\p{N}][\p{L}\p{N}+#.]*/gu)?.map(word => word.replace(/\.+$/, "")) || [];
+  const posting = " " + tokens(context).join(" ") + " ";
+  const contains = term => posting.includes(" " + term + " ");
+  const generic = new Set(["resume", "cv", "pdf", "the", "and", "for", "senior", "junior"]);
+  const ranked = resumes.map(resume => {
+    const role = [...new Set(tokens(resume.role).filter(t => !generic.has(t)))];
+    const filename = tokens(String(resume.filename || "").replace(/\.pdf$/i, "")).filter(t => !generic.has(t) && !role.includes(t));
+    const skills = [...new Set((Array.isArray(resume.skills) ? resume.skills : []).map(s => tokens(s).join(" ")).filter(Boolean))];
+    const hits = [...role, ...skills].filter(contains);
+    const score = role.filter(contains).length * 3 + skills.filter(contains).length * 2 + filename.filter(contains).length;
+    return { resume, score, explanation: hits.length ? "Posting mentions " + [...new Set(hits)].join(", ") + "." :
+      score ? "Matched words in the filename." : "No matching role or skill found. Check the file before attaching." };
+  }).sort((a, b) => b.score - a.score);
+  if (ranked.length === 1) ranked[0].explanation = "Only saved resume. " + ranked[0].explanation;
+  else if (ranked[0] && ranked[0].score === ranked[1].score) ranked[0].explanation = "Tied with another resume. " + ranked[0].explanation;
+  return ranked;
 }
 
 // ---------- Continual Learning & Memory Retrieval ----------
@@ -716,14 +663,24 @@ async function handleClearMemory() {
 
 // ---------- Application Tracker Functions ----------
 
+let trackerWrite = Promise.resolve();
+function queueTrackerWrite(write) {
+  const pending = trackerWrite.then(write);
+  trackerWrite = pending.catch(() => {});
+  return pending;
+}
+
 async function handleLogApplication(app) {
   if (!app || typeof app !== "object") throw new Error("Invalid application data");
   const key = JOBFILL_DEFAULTS.STORAGE_KEYS.APPLICATIONS;
   const { [key]: existing } = await chrome.storage.local.get(key);
   const list = Array.isArray(existing) ? existing : [];
 
+  const previous = app.id && list.find(item => String(item.id) === String(app.id));
+  app = { ...previous, ...app };
   const record = {
-    id: app.id || "app_" + Date.now(),
+    ...previous,
+    id: app.id || crypto.randomUUID(),
     company: app.company || "Unknown Company",
     role: app.role || "Job Application",
     jobUrl: app.jobUrl || "",
@@ -736,7 +693,7 @@ async function handleLogApplication(app) {
     lastUpdated: new Date().toISOString(),
   };
 
-  const idx = list.findIndex((a) => a.id === record.id);
+  const idx = list.findIndex((a) => String(a.id) === String(record.id));
   if (idx >= 0) {
     list[idx] = record;
   } else {
@@ -758,7 +715,7 @@ async function handleDeleteApplication(id) {
   const key = JOBFILL_DEFAULTS.STORAGE_KEYS.APPLICATIONS;
   const { [key]: existing } = await chrome.storage.local.get(key);
   const list = Array.isArray(existing) ? existing : [];
-  const filtered = list.filter((a) => a.id !== id);
+  const filtered = list.filter((a) => String(a.id) !== String(id));
   await chrome.storage.local.set({ [key]: filtered });
 }
 
@@ -817,5 +774,6 @@ if (typeof module !== "undefined" && module.exports) {
     sanitizeErrorMessage,
     jobfillParseJsonLoose,
     handleParseResumeToProfile,
+    rankResumes,
   };
 }
