@@ -4,6 +4,18 @@ A privacy-focused Chrome Extension (Manifest V3) that intelligently auto-populat
 
 ---
 
+## Screenshots
+
+<img width="450" alt="Screenshot 2026-12-14 231008" src="https://github.com/user-attachments/assets/32696e08-ec58-4e9a-a153-c27202e05e77" />
+<img width="450" alt="Screenshot 2026-12-14 231022" src="https://github.com/user-attachments/assets/24227c25-157d-4bd0-9e0c-3ad1fbd85738" />
+<img width="450" alt="Screenshot 2026-12-14 231018" src="https://github.com/user-attachments/assets/d47ef7ec-6050-4aed-9069-b4a9db782210" />
+<img width="450" alt="Screenshot 2026-12-14 231025" src="https://github.com/user-attachments/assets/02ab9c94-989b-43ba-88ca-80f6fdb8eaf9" />
+<img width="450" alt="Screenshot 2026-12-14 231029" src="https://github.com/user-attachments/assets/85318aec-ab8a-4ec4-8171-0aebfd781949" />
+<img width="450" alt="Screenshot 2026-12-14 231034" src="https://github.com/user-attachments/assets/d67dc8b0-314e-4f23-906f-42aa4f425194" />
+<img width="450" alt="Screenshot 2026-12-14 231117" src="https://github.com/user-attachments/assets/3ec5d530-17e4-4a9f-ba3b-6d9ebcab113c" />
+<img width="450" alt="Screenshot 2026-12-14 231153" src="https://github.com/user-attachments/assets/9e927826-20e7-49bd-b904-bc831065675b" />
+
+
 ## Key Features
 
 ### 1. Zero-Cost Local Matching First
