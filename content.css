@@ -10,7 +10,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-.float, .review, dialog, .notice {
+.float, .review, .notice {
   font: 13px/1.45 Inter, "Segoe UI", sans-serif;
   color: var(--ink);
   text-align: left;
@@ -18,7 +18,7 @@
   pointer-events: auto;
 }
 .float { position: fixed; right: 16px; bottom: 16px; }
-.dock, .review, dialog, .pill {
+.dock, .review, .pill {
   background: var(--paper);
   border: 1px solid #bdcbbb;
   box-shadow: 0 10px 36px #132f222b, 0 2px 6px #132f2214;
@@ -30,7 +30,7 @@
   border-radius: 16px;
   overscroll-behavior: contain;
 }
-header, .pill, .headline, .row, .review-head, footer, .select-all { display: flex; align-items: center; }
+header, .pill, .headline, .row, .review-head { display: flex; align-items: center; }
 header {
   padding: 8px 10px 8px 14px;
   gap: 7px;
@@ -97,16 +97,6 @@ p { margin-top: 4px; color: var(--muted); }
 .review-head { justify-content: space-between; color: #805819; font-size: 12px; }
 h3 { font-size: 15px; line-height: 1.3; margin-top: 4px; }
 #done { margin-left: auto; }
-dialog { width: min(420px, calc(100vw - 28px)); max-height: 85dvh; padding: 20px; border-radius: 16px; margin: auto; }
-dialog[open] { display: flex; flex-direction: column; }
-dialog::backdrop { background: #10251dc2; }
-.select-all { gap: 8px; margin: 14px 0 6px; }
-#entries { overflow: auto; border-block: 1px solid var(--line); }
-#entries label { display: flex; align-items: baseline; gap: 10px; padding: 10px 0; cursor: pointer; }
-#entries label + label { border-top: 1px solid var(--line); }
-#entries span { overflow-wrap: anywhere; white-space: pre-wrap; }
-#entries strong { display: block; }
-footer { justify-content: flex-end; gap: 7px; padding-top: 14px; }
 .notice { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: min(370px, calc(100vw - 24px)); width: max-content; padding: 9px 15px; border-radius: 10px; background: var(--pine); color: white; pointer-events: none; }
 @media (max-width: 600px) { .notice { top: 10px; bottom: auto; } }
 @media (prefers-reduced-motion: reduce) { .signal { animation: none; } }

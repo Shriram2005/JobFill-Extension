@@ -670,26 +670,82 @@ function queueTrackerWrite(write) {
   return pending;
 }
 
+function normalizeJobUrl(rawUrl) {
+  const str = String(rawUrl || "").trim();
+  if (!str) return "";
+  try {
+    const parsed = new URL(str);
+    const trackingParams = [
+      "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+      "gh_src", "lever-source", "ref", "source", "trk", "fbclid", "gclid", "mc_cid", "mc_eid",
+    ];
+    for (const p of trackingParams) parsed.searchParams.delete(p);
+    parsed.searchParams.sort();
+    const host = parsed.hostname.replace(/^www\./i, "");
+    const cleanPath = parsed.pathname.replace(/\/(apply|application)\/?$/i, "").replace(/\/+$/, "") || "/";
+    return `${parsed.protocol}//${host}${parsed.port ? `:${parsed.port}` : ""}${cleanPath}${parsed.search}`.toLowerCase();
+  } catch {
+    return str.replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function extractUrlHost(rawUrl) {
+  try {
+    return new URL(String(rawUrl || "")).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isSameDay(a, b) {
+  if (!a || !b) return false;
+  return String(a).slice(0, 10) === String(b).slice(0, 10);
+}
+
 async function handleLogApplication(app) {
   if (!app || typeof app !== "object") throw new Error("Invalid application data");
   const key = JOBFILL_DEFAULTS.STORAGE_KEYS.APPLICATIONS;
   const { [key]: existing } = await chrome.storage.local.get(key);
   const list = Array.isArray(existing) ? existing : [];
 
-  const previous = app.id && list.find(item => String(item.id) === String(app.id));
-  app = { ...previous, ...app };
+  const normUrl = normalizeJobUrl(app.jobUrl);
+  const incomingHost = extractUrlHost(app.jobUrl);
+  const normCompany = String(app.company || "").trim().toLowerCase();
+  const normRole = String(app.role || "").trim().toLowerCase();
+  const incomingDate = app.appliedDate || new Date().toISOString();
+  const isSpecificCompany = Boolean(normCompany && normCompany !== "unknown company" && !normCompany.startsWith("company from "));
+  const isSpecificRole = Boolean(normRole && normRole !== "job application");
+
+  let previous = null;
+  if (app.id) {
+    previous = list.find((item) => String(item.id) === String(app.id));
+  }
+  if (!previous && normUrl) {
+    previous = list.find((item) => normalizeJobUrl(item.jobUrl) === normUrl);
+  }
+  if (!previous && isSpecificCompany && isSpecificRole) {
+    previous = list.find((item) => {
+      const sameCompany = String(item.company || "").trim().toLowerCase() === normCompany;
+      const sameRole = String(item.role || "").trim().toLowerCase() === normRole;
+      if (!sameCompany || !sameRole) return false;
+      const itemHost = extractUrlHost(item.jobUrl);
+      return isSameDay(item.appliedDate, incomingDate) || (incomingHost && itemHost && incomingHost === itemHost);
+    });
+  }
+
+  const isExplicitUpdate = Boolean(app.id && previous);
   const record = {
     ...previous,
-    id: app.id || crypto.randomUUID(),
-    company: app.company || "Unknown Company",
-    role: app.role || "Job Application",
-    jobUrl: app.jobUrl || "",
-    appliedDate: app.appliedDate || new Date().toISOString(),
-    status: app.status || "Applied",
-    selectedResume: app.selectedResume || "",
-    salary: app.salary || "",
-    notes: app.notes || "",
-    followUpDate: app.followUpDate || "",
+    id: (previous && previous.id) || app.id || crypto.randomUUID(),
+    company: isExplicitUpdate ? (app.company || previous.company || "Unknown Company") : ((previous && previous.company && previous.company !== "Unknown Company" && !/^Company from /i.test(previous.company) ? previous.company : app.company) || "Unknown Company"),
+    role: isExplicitUpdate ? (app.role || previous.role || "Job Application") : ((previous && previous.role && previous.role !== "Job Application" ? previous.role : app.role) || "Job Application"),
+    jobUrl: (isExplicitUpdate ? app.jobUrl : (app.jobUrl || (previous && previous.jobUrl))) || "",
+    appliedDate: isExplicitUpdate ? (app.appliedDate || previous.appliedDate || incomingDate) : ((previous && previous.appliedDate) || incomingDate),
+    status: isExplicitUpdate ? (app.status || previous.status || "Applied") : ((previous && previous.status) || app.status || "Applied"),
+    selectedResume: app.selectedResume || (previous && previous.selectedResume) || "",
+    salary: isExplicitUpdate ? (app.salary ?? previous.salary ?? "") : ((previous && previous.salary) || app.salary || ""),
+    notes: isExplicitUpdate ? (app.notes ?? previous.notes ?? "") : ((previous && previous.notes) || app.notes || ""),
+    followUpDate: isExplicitUpdate ? (app.followUpDate ?? previous.followUpDate ?? "") : ((previous && previous.followUpDate) || app.followUpDate || ""),
     lastUpdated: new Date().toISOString(),
   };
 
@@ -775,5 +831,7 @@ if (typeof module !== "undefined" && module.exports) {
     jobfillParseJsonLoose,
     handleParseResumeToProfile,
     rankResumes,
+    normalizeJobUrl,
+    handleLogApplication,
   };
 }

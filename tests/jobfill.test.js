@@ -601,11 +601,68 @@ it("ranks resumes from posting evidence and explains ties", () => {
   assert.match(background.rankResumes(resumes, "Nurse")[0].explanation, /no matching/i);
 });
 
-console.log("==========================================");
-console.log(` Summary: ${passed}/${total} tests passed!`);
-console.log("==========================================");
+// 17. Application Tracker Deduplication & Auto-Logging Tests
+it("should normalize job URLs by stripping tracking params, www, /apply suffix, and trailing slashes", () => {
+  const u1 = background.normalizeJobUrl("https://www.jobs.lever.co/acme/123/apply/?utm_source=linkedin&gh_src=abc");
+  const u2 = background.normalizeJobUrl("https://jobs.lever.co/acme/123");
+  assert.strictEqual(u1, u2);
+});
 
-if (passed !== total) {
-  process.exit(1);
-}
+(async () => {
+  total++;
+  const store = {};
+  const prevChrome = global.chrome;
+  global.chrome = {
+    storage: {
+      local: {
+        get: async (k) => ({ [k]: store[k] }),
+        set: async (obj) => Object.assign(store, obj),
+      },
+    },
+  };
+
+  try {
+    const first = await background.handleLogApplication({
+      company: "Acme Corp",
+      role: "Frontend Engineer",
+      jobUrl: "https://boards.greenhouse.io/acme/jobs/123?utm_source=linkedin",
+      status: "Applied",
+    });
+
+    await background.handleLogApplication({
+      id: first.id,
+      status: "Interviewing",
+      notes: "Recruiter screen scheduled",
+    });
+
+    const second = await background.handleLogApplication({
+      company: "Acme Corp",
+      role: "Frontend Engineer",
+      jobUrl: "https://boards.greenhouse.io/acme/jobs/123/?gh_src=123",
+      status: "Applied",
+      selectedResume: "frontend-resume.pdf",
+    });
+
+    assert.strictEqual(second.id, first.id, "Should reuse existing application record");
+    assert.strictEqual(second.status, "Interviewing", "Should preserve user-updated status");
+    assert.strictEqual(second.notes, "Recruiter screen scheduled", "Should preserve user notes");
+    assert.strictEqual(second.selectedResume, "frontend-resume.pdf", "Should attach resume on update");
+    assert.strictEqual(store.jobfill_applications.length, 1, "Should not create duplicate entries");
+    console.log("  ✓ should deduplicate auto-logged applications by normalized URL and preserve user status");
+    passed++;
+  } catch (err) {
+    console.error("  ✗ should deduplicate auto-logged applications by normalized URL and preserve user status");
+    console.error(`    ${err.message}`);
+  } finally {
+    global.chrome = prevChrome;
+  }
+
+  console.log("==========================================");
+  console.log(` Summary: ${passed}/${total} tests passed!`);
+  console.log("==========================================");
+
+  if (passed !== total) {
+    process.exit(1);
+  }
+})();
 

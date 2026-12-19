@@ -7,7 +7,7 @@
 // - Preserves existing values by default unless overwrite is enabled.
 // - Full Undo snapshot to restore all fields at any time.
 // - Verified field setting with DOM feedback.
-// - Explicit confirmation for saving learned answers (with sensitive data exclusion).
+// - Autosave for new/edited learned answers (with sensitive data exclusion).
 // - Explicit confirmation for resume attachment.
 // - Quick logging to the built-in Application Tracker.
 
@@ -1148,19 +1148,136 @@ function jobfillMarkManual(field, reason) {
   }
 }
 
-// ---------- User Input Observation & Sensitive Filter ----------
+// ---------- User Input Observation, Autosave & Sensitive Filter ----------
+
+let _jobfillMemoryWriteQueue = Promise.resolve();
+
+function jobfillQueueMemorySave(newEntries) {
+  if (!newEntries || Object.keys(newEntries).length === 0) return Promise.resolve();
+  _jobfillMemoryWriteQueue = _jobfillMemoryWriteQueue
+    .then(() => jobfillSaveToMemory(newEntries))
+    .catch((err) => {
+      console.warn("JobFill: autosave failed:", err);
+    });
+  return _jobfillMemoryWriteQueue;
+}
+
+function jobfillExtractFieldValue(field, el) {
+  if (!el) return "";
+  if (field.matchType === "select") {
+    if (!el.value) return "";
+    const text = Array.from(el.selectedOptions, (opt) => opt.text.trim())
+      .filter(Boolean)
+      .join(", ");
+    if (!text || /^(--|select\b|choose\b|please\s+select)/i.test(text)) return "";
+    return text;
+  }
+  if (field.matchType === "radio" || field.matchType === "checkbox") {
+    return el.checked ? "yes" : "";
+  }
+  if (el.hasAttribute("contenteditable")) {
+    return el.textContent.trim();
+  }
+  return String(el.value ?? el.textContent ?? "").trim();
+}
+
+function jobfillAutosaveField(field, el, labelOverride = null) {
+  if (!el || !el.isConnected) return;
+  if (el.type === "password" || el.type === "hidden") return;
+
+  const labelText = labelOverride || field.label || field.placeholder || field.name || "";
+  if (!labelText || jobfillIsSensitiveField(labelText)) return;
+
+  const val = jobfillExtractFieldValue(field, el);
+  if (!val) return;
+  if (el.getAttribute("data-jobfill-last-autosaved") === val) return;
+
+  const question = jobfillNormalizeQuestion(labelText);
+  if (!question) return;
+
+  el.setAttribute("data-jobfill-last-autosaved", val);
+  jobfillQueueMemorySave({
+    [question]: {
+      answer: val,
+      fieldType: field.matchType,
+      lastUsed: new Date().toISOString(),
+      timesUsed: 1,
+      source: "autosave",
+    },
+  });
+}
 
 function jobfillAttachEditListeners(fields) {
   for (const field of fields) {
+    if (
+      field.matchType === "file" ||
+      field.matchType === "file-resume" ||
+      field.matchType === "file-photo"
+    ) {
+      continue;
+    }
+
+    if (field.matchType === "radio-group" && Array.isArray(field.options)) {
+      const groupLabel = field.groupQuestion || field.label || "";
+      if (!groupLabel || jobfillIsSensitiveField(groupLabel)) continue;
+      const question = jobfillNormalizeQuestion(groupLabel);
+      if (!question) continue;
+
+      for (const opt of field.options) {
+        const optEl = jobfillFindElement(opt.id);
+        if (!optEl || optEl.getAttribute("data-jobfill-observed")) continue;
+        optEl.setAttribute("data-jobfill-observed", "true");
+        optEl.addEventListener(
+          "change",
+          (e) => {
+            if (!e.isTrusted || !optEl.checked) return;
+            const answer = String(opt.label || opt.value || "").trim();
+            if (!answer) return;
+            jobfillQueueMemorySave({
+              [question]: {
+                answer,
+                fieldType: "radio-group",
+                lastUsed: new Date().toISOString(),
+                timesUsed: 1,
+                source: "autosave",
+              },
+            });
+          },
+          { passive: true }
+        );
+      }
+      continue;
+    }
+
     const el = jobfillFindElement(field.id);
     if (!el || el.getAttribute("data-jobfill-observed")) continue;
+    if (el.type === "password" || el.type === "hidden") continue;
     el.setAttribute("data-jobfill-observed", "true");
 
-    const onEdit = () => {
+    let debounceTimer = null;
+
+    const onInput = (e) => {
+      if (!e.isTrusted) return;
       el.setAttribute("data-jobfill-user-edited", "true");
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        jobfillAutosaveField(field, el);
+      }, 900);
     };
-    el.addEventListener("input", onEdit, { passive: true });
-    el.addEventListener("change", onEdit, { passive: true });
+
+    const onCommit = (e) => {
+      if (!e.isTrusted) return;
+      if (e.type === "change") {
+        el.setAttribute("data-jobfill-user-edited", "true");
+      }
+      if (el.getAttribute("data-jobfill-user-edited") !== "true") return;
+      clearTimeout(debounceTimer);
+      jobfillAutosaveField(field, el);
+    };
+
+    el.addEventListener("input", onInput, { passive: true });
+    el.addEventListener("change", onCommit, { passive: true });
+    el.addEventListener("blur", onCommit, { passive: true });
   }
 }
 
@@ -1219,7 +1336,6 @@ function jobfillCreateBadge() {
           <button id="start" class="primary full" hidden>Review fields <span aria-hidden="true">→</span></button>
           <details id="tools" hidden><summary>Fill tools</summary>
             <div class="tool-list">
-              <button id="save">Save my answers</button><button id="log">Log application</button>
               <button id="undo">Undo fill</button>
               <label><input type="checkbox" id="hints" checked> Show tips beside fields</label>
             </div>
@@ -1233,12 +1349,6 @@ function jobfillCreateBadge() {
       <h3 id="question"></h3><p id="reason"></p>
       <div class="row"><button id="prev" aria-label="Previous field">←</button><button id="next" aria-label="Next field">→</button><button id="done" class="primary">Mark reviewed</button></div>
     </section>
-    <dialog id="dialog" aria-labelledby="dialogTitle">
-      <h2 id="dialogTitle">Save your answers</h2><p>Choose answers to reuse on future applications.</p>
-      <label class="select-all"><input id="all" type="checkbox" checked> Select all</label>
-      <div id="entries"></div>
-      <footer><button id="cancel">Cancel</button><button id="confirm" class="primary">Save</button></footer>
-    </dialog>
     <div class="notice" id="notice" role="status" hidden></div>`;
   shadow.append(root);
   const ui = Object.fromEntries(Array.from(root.querySelectorAll("[id]"), el => [el.id, el]));
@@ -1249,11 +1359,11 @@ function jobfillCreateBadge() {
   let current = null;
   let nextStep = null;
   let attachedResume = "";
+  let loggedAppId = null;
+  let loggingInFlight = false;
   let noticeTimer;
   let position;
   let drag;
-  let answerEntries;
-  let saving = false;
 
   function notify(message) {
     clearTimeout(noticeTimer);
@@ -1427,7 +1537,10 @@ function jobfillCreateBadge() {
     if (!file) return;
     const source = file.photo ? "rule" : "ai";
     if (jobfillFillFile(file.field, file.data)) {
-      if (!file.photo) attachedResume = file.data.filename || file.data.role;
+      if (!file.photo) {
+        attachedResume = file.data.filename || file.data.role;
+        if (loggedAppId) syncApplicationLog();
+      }
       jobfillMarkFilled(file.field, source);
       if (totals) totals[source]++;
       else pendingFileCounts[source]++;
@@ -1464,75 +1577,38 @@ function jobfillCreateBadge() {
     setStatus(count + (count === 1 ? " field restored" : " fields restored"), "done");
     ui.min.focus();
   };
-  ui.log.onclick = async () => {
-    ui.log.disabled = true;
-    ui.log.textContent = "Logging…";
-    try {
-      const result = await chrome.runtime.sendMessage({ action: "logApplication", application: { ...jobfillExtractAppInfo(), selectedResume: attachedResume } });
-      if (!result?.ok) throw new Error();
-      ui.log.textContent = "Application logged";
-      notify("Saved to Job Tracker");
-    } catch {
-      ui.log.disabled = false;
-      ui.log.textContent = "Retry logging";
-      notify("Could not log this application");
-    }
-  };
+  async function syncApplicationLog() {
+    if (loggingInFlight || !jobfillIsLikelyJobApplicationPage()) return;
 
-  function syncSelection() {
-    const boxes = ui.entries.querySelectorAll("input");
-    const count = Array.from(boxes).filter(box => box.checked).length;
-    ui.confirm.disabled = !count || saving;
-    ui.confirm.textContent = saving ? "Saving…" : "Save (" + count + ")";
-    ui.all.checked = count === boxes.length;
-    ui.all.indeterminate = count > 0 && count < boxes.length;
-  }
-  ui.save.onclick = () => {
-    answerEntries = Object.entries(jobfillCollectUserInputs(fields));
-    if (!answerEntries.length) { notify("Edit a form answer first, then choose Save my answers."); return; }
-    ui.entries.replaceChildren();
-    for (const [question, data] of answerEntries) {
-      const row = document.createElement("label");
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = true;
-      const detail = document.createElement("span");
-      const title = document.createElement("strong");
-      title.textContent = question;
-      detail.append(title, document.createTextNode(data.answer));
-      row.append(checkbox, detail);
-      ui.entries.append(row);
-    }
-    syncSelection();
-    ui.dialog.showModal();
-  };
-  ui.all.onchange = () => {
-    ui.entries.querySelectorAll("input").forEach(box => { box.checked = ui.all.checked; });
-    syncSelection();
-  };
-  ui.entries.onchange = syncSelection;
-  ui.cancel.onclick = () => ui.dialog.close();
-  ui.confirm.onclick = async () => {
-    if (saving) return;
-    const boxes = ui.entries.querySelectorAll("input");
-    const selected = answerEntries.filter((_, index) => boxes[index].checked);
-    saving = true;
-    ui.dialog.querySelectorAll("input,button").forEach(el => { el.disabled = true; });
-    syncSelection();
+    loggingInFlight = true;
+    const isFirstLogOnPage = !loggedAppId;
     try {
-      await jobfillSaveToMemory(Object.fromEntries(selected));
-      ui.dialog.close();
-      notify(selected.length + (selected.length === 1 ? " answer saved" : " answers saved"));
+      const payload = {
+        ...jobfillExtractAppInfo(),
+        ...(loggedAppId ? { id: loggedAppId } : {}),
+        ...(attachedResume ? { selectedResume: attachedResume } : {}),
+      };
+      const result = await chrome.runtime.sendMessage({ action: "logApplication", application: payload });
+      if (!result?.ok) return;
+      if (result.application?.id) loggedAppId = result.application.id;
+
+      if (isFirstLogOnPage) {
+        try {
+          const toastKey = "jobfill_autolog_toast_count";
+          const stored = await chrome.storage.local.get(toastKey);
+          const count = Number(stored[toastKey] || 0);
+          if (count < 3) {
+            await chrome.storage.local.set({ [toastKey]: count + 1 });
+            notify("Application logged to Job Tracker");
+          }
+        } catch {}
+      }
     } catch {
-      ui.dialog.querySelector("p").textContent = "Could not save these answers. Try again.";
+      // Silent fail for background auto-logging
     } finally {
-      saving = false;
-      ui.dialog.querySelectorAll("input,button").forEach(el => { el.disabled = false; });
-      syncSelection();
+      loggingInFlight = false;
     }
-  };
-  ui.dialog.oncancel = event => { if (saving) event.preventDefault(); };
-  ui.dialog.onclose = () => { ui.dialog.querySelector("p").textContent = "Choose answers to reuse on future applications."; };
+  }
 
   const controller = {
     setStatus,
@@ -1546,6 +1622,9 @@ function jobfillCreateBadge() {
       ui.kept.textContent = counts.skipped + (counts.skipped === 1 ? " existing answer kept" : " existing answers kept");
       ui.undo.disabled = !window._jobfillSnapshot.size;
       refresh();
+      if (totals.rule + totals.ai > 0) {
+        syncApplicationLog();
+      }
     },
     promptPhotoAttach(field, photo) { queueAttachment(field, photo, true); },
     promptResumeAttach(field, resume) { queueAttachment(field, resume, false); },
@@ -1641,49 +1720,7 @@ function jobfillUndoFill() {
   return count;
 }
 
-// ---------- Memory Collection & Filtering ----------
-
-function jobfillCollectUserInputs(fields) {
-  const entries = {};
-  for (const field of fields) {
-    const el = jobfillFindElement(field.id);
-    if (!el) continue;
-    if (field.matchType === "file") continue;
-
-    // Only collect fields the user actively touched/edited
-    const userEdited = el.getAttribute("data-jobfill-user-edited") === "true";
-    let val = "";
-    if (field.matchType === "select") {
-      val = Array.from(el.selectedOptions, opt => opt.text.trim()).join(", ");
-    } else if (field.matchType === "radio" || field.matchType === "checkbox") {
-      val = el.checked ? "yes" : "";
-    } else if (el.hasAttribute("contenteditable")) {
-      val = el.textContent.trim();
-    } else {
-      val = String(el.value ?? el.textContent ?? "").trim();
-    }
-
-    if (!val) continue;
-
-    const labelText = field.label || field.placeholder || field.name || "";
-    // Exclude passwords and sensitive security questions
-    if (jobfillIsSensitiveField(labelText)) continue;
-
-    if (userEdited || val.length > 3) {
-      const question = jobfillNormalizeQuestion(labelText);
-      if (question) {
-        entries[question] = {
-          answer: val,
-          fieldType: field.matchType,
-          lastUsed: new Date().toISOString(),
-          timesUsed: 1,
-          source: "user_input",
-        };
-      }
-    }
-  }
-  return entries;
-}
+// ---------- Memory Storage ----------
 
 function jobfillNormalizeQuestion(text) {
   return String(text || "")
@@ -1749,22 +1786,78 @@ function jobfillExtractJobContext() {
   return jobfillTruncate(document.title + "\n" + (document.body.innerText || ""), 2000);
 }
 
+function jobfillIsLikelyJobApplicationPage() {
+  const url = `${location.pathname} ${location.search}`.toLowerCase();
+  // Skip obvious auth/account pages where users shouldn't log a job application
+  if (/\/(login|signin|sign-in|signup|sign-up|register|forgot-password|reset-password|logout)\b/i.test(url)) {
+    return false;
+  }
+  return true;
+}
+
+function jobfillFormatSlug(slug) {
+  return String(slug || "")
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
 function jobfillExtractAppInfo() {
   let company = "";
   let role = "";
 
-  const title = document.title || "";
-  const parts = title.split(/[-–|—]/);
-  if (parts.length >= 2) {
-    role = parts[0].trim();
-    company = parts[1].trim();
+  const genericAtsNames = /^(greenhouse|lever|workday|ashby|smartrecruiters|icims|taleo|bamboohr|linkedin|indeed|jobfill|careers?)$/i;
+  const rawTitle = (document.title || "").replace(/^\(\d+\)\s*/, "").trim();
+  const cleanTitle = rawTitle
+    .replace(/\s*[|\-–—]\s*(Greenhouse|Lever|Workday|Ashby|SmartRecruiters|LinkedIn|Indeed|Job Application|Careers?)\s*$/i, "")
+    .trim();
+
+  // Greenhouse-style: "Job Application for Software Engineer at Acme Corp"
+  const ghMatch = cleanTitle.match(/^job application for\s+(.+?)\s+at\s+(.+)$/i);
+  if (ghMatch) {
+    role = ghMatch[1].trim();
+    company = ghMatch[2].trim();
   } else {
-    role = title.trim();
+    const parts = cleanTitle.split(/\s+[-–|—]\s+/);
+    if (parts.length >= 2) {
+      role = parts[0].trim();
+      company = parts[1].trim();
+    } else {
+      role = cleanTitle;
+    }
   }
 
-  // Look for company heading or meta tags
-  const ogCompany = document.querySelector("meta[property='og:site_name']")?.content;
-  if (ogCompany) company = ogCompany;
+  // Extract company from known ATS URL patterns
+  const host = location.hostname.toLowerCase();
+  const pathParts = location.pathname.split("/").filter(Boolean);
+  if (/\.myworkdayjobs\.com$/i.test(host)) {
+    const sub = host.split(".")[0];
+    if (sub && !/^wd\d+$/i.test(sub)) company = jobfillFormatSlug(sub);
+  } else if (/(boards|job-boards)\.greenhouse\.io$/i.test(host) && pathParts[0]) {
+    company = jobfillFormatSlug(pathParts[0]);
+  } else if (/jobs\.lever\.co$/i.test(host) && pathParts[0]) {
+    company = jobfillFormatSlug(pathParts[0]);
+  } else if (/jobs\.ashbyhq\.com$/i.test(host) && pathParts[0]) {
+    company = jobfillFormatSlug(pathParts[0]);
+  } else if (/jobs\.smartrecruiters\.com$/i.test(host) && pathParts[0]) {
+    company = jobfillFormatSlug(pathParts[0]);
+  }
+
+  // Fallback to og:site_name only if it's not a generic ATS name
+  if (!company) {
+    const ogCompany = (document.querySelector("meta[property='og:site_name']")?.content || "").trim();
+    if (ogCompany && !genericAtsNames.test(ogCompany)) {
+      company = ogCompany;
+    }
+  }
+
+  // Prefer concise <h1> for job role if document.title was generic
+  const h1Text = (document.querySelector("[data-automation-id='jobPostingHeader'], h1")?.textContent || "").trim();
+  if (h1Text && h1Text.length >= 3 && h1Text.length <= 100 && !/^(apply|application|personal information|create account)$/i.test(h1Text)) {
+    if (!role || /^job application$/i.test(role)) {
+      role = h1Text;
+    }
+  }
 
   return {
     company: company || "Company from " + location.hostname.replace(/^www\./, ""),

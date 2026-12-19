@@ -187,6 +187,7 @@ input[type="password"],
 input[type="email"],
 input[type="tel"],
 input[type="url"],
+input[type="date"],
 textarea {
   width: 100%;
   background: var(--bg-input);
@@ -200,6 +201,7 @@ textarea {
 }
 
 input:focus,
+select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--border-focus);
@@ -644,7 +646,7 @@ textarea:focus {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(16, 37, 29, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -661,13 +663,13 @@ textarea:focus {
   max-height: 85vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 20px 50px rgba(16, 37, 29, 0.25);
   overflow: hidden;
 }
 
 .modal-header {
   padding: 14px 18px;
-  background: var(--bg-sidebar);
+  background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   justify-content: space-between;
@@ -676,7 +678,8 @@ textarea:focus {
 
 .modal-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 15px;
+  color: var(--text-main);
 }
 
 .modal-body {
@@ -684,9 +687,14 @@ textarea:focus {
   overflow-y: auto;
 }
 
+.modal-body .select-filter {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
 .modal-footer {
   padding: 12px 18px;
-  background: var(--bg-sidebar);
+  background: var(--bg-subtle);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: flex-end;
