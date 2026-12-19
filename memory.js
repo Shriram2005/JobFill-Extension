@@ -398,30 +398,29 @@ function handleRunMatchTest() {
     return;
   }
 
-  const stopWords = new Set(["the", "a", "an", "is", "are", "do", "you", "have", "your", "what", "which", "in", "for", "with"]);
-  const queryTokens = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(w => w.length > 1 && !stopWords.has(w));
-  const queryTokenSet = new Set(queryTokens);
+  const memoryMap = {};
+  for (const entry of allMemoryEntries) {
+    memoryMap[entry.question] = {
+      answer: entry.answer,
+      lastUsed: entry.lastUsed,
+      timesUsed: entry.timesUsed,
+      source: entry.source,
+    };
+  }
 
-  const scored = allMemoryEntries.map(entry => {
-    let score = 0;
-    const qLower = entry.question.toLowerCase();
-    if (query.toLowerCase().includes(qLower) || qLower.includes(query.toLowerCase())) {
-      score += 15;
-    }
-    const entryTokens = qLower.replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
-    for (const t of entryTokens) {
-      if (queryTokenSet.has(t)) score += 3;
-    }
-    score += Math.min((entry.timesUsed || 1) * 0.5, 3);
-    return { ...entry, score };
-  });
-
-  scored.sort((a, b) => b.score - a.score);
-  const best = scored[0];
+  const best =
+    typeof jobfillFindBestMemoryEntry === "function"
+      ? jobfillFindBestMemoryEntry(query, memoryMap)
+      : null;
 
   testMatchResult.classList.remove("hidden");
-  if (best.score > 2) {
+  if (best && (best.isLocalSafe || best.score >= 3.0)) {
+    const modeLabel = best.isLocalSafe
+      ? "Direct local autofill (0 API cost)"
+      : "Passed to Gemini as Past Answer context";
+    const modeColor = best.isLocalSafe ? "#1f6f52" : "#246479";
     testMatchResult.innerHTML = `
+      <div style="margin-bottom: 6px; font-size: 11px; font-weight: 600; color: ${modeColor};">${escapeHtml(modeLabel)} · score ${best.score.toFixed(1)}</div>
       <div style="margin-bottom: 4px; color: var(--text-dim); font-size: 11.5px;">Matched question:</div>
       <div style="font-weight: 600; color: var(--text-main); margin-bottom: 8px;">"${escapeHtml(best.question)}"</div>
       <div style="margin-bottom: 4px; color: var(--text-dim); font-size: 11.5px;">Answer to be used:</div>

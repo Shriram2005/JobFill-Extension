@@ -1,0 +1,15 @@
+{
+  "name": "jobfill-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Privacy-focused Chrome extension (Manifest V3) for assisted job application autofilling",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node tests/jobfill.test.js && node tests/content.dom.test.js",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.3"
+  }
+}

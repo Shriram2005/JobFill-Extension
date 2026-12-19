@@ -3,3 +3,4 @@ config.js
 .env
 TODO.md
 profile.json
+node_modules/

@@ -188,6 +188,7 @@ input[type="email"],
 input[type="tel"],
 input[type="url"],
 input[type="date"],
+input[type="number"],
 textarea {
   width: 100%;
   background: var(--bg-input);
@@ -548,6 +549,11 @@ textarea:focus {
   cursor: pointer;
 }
 
+#writingJob,
+#wordBudget {
+  min-height: 36px;
+}
+
 .apps-table {
   width: 100%;
   border-collapse: collapse;
@@ -575,6 +581,12 @@ textarea:focus {
   border-radius: 4px;
   font-size: 11px;
   font-weight: 600;
+}
+
+.status-draft {
+  background: rgba(120, 113, 86, 0.14);
+  color: #5d563c;
+  border: 1px solid rgba(120, 113, 86, 0.35);
 }
 
 .status-applied {

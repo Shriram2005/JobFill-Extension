@@ -272,7 +272,9 @@ async function handleFillClick() {
     }
 
     showStatus("Active on page", true);
-    setTimeout(renderLog, 3000);
+    if (typeof window !== "undefined" && typeof window.close === "function") {
+      window.close();
+    }
   } catch (err) {
     showStatus(`Failed: ${err.message}`, false, true);
   } finally {
@@ -319,6 +321,7 @@ async function renderLog() {
       <div class="log-meta">
         <span class="log-stats">
           <span class="stat-tag tag-rule">${entry.filledByRule || 0} rule</span>
+          ${entry.filledByMemory ? `<span class="stat-tag tag-memory">${entry.filledByMemory} saved</span>` : ""}
           <span class="stat-tag tag-ai">${entry.filledByAI || 0} AI</span>
           <span class="stat-tag tag-manual">${entry.needsManual || 0} manual</span>
         </span>

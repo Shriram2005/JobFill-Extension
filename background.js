@@ -2,7 +2,7 @@
 // Holds the API key securely (chrome.storage.local) and passes it strictly via HTTP headers.
 
 if (typeof importScripts !== "undefined") {
-  importScripts("constants.js");
+  importScripts("constants.js", "rules.js");
   try {
     importScripts("config.js");
   } catch (e) {
@@ -10,6 +10,7 @@ if (typeof importScripts !== "undefined") {
   }
 } else if (typeof require !== "undefined") {
   global.JOBFILL_DEFAULTS = require("./constants.js");
+  var _jobfillRules = require("./rules.js");
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
@@ -42,8 +43,11 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
     return true;
   }
   if (message.action === "testApiKey") {
-    handleTestApiKey()
-      .then(() => sendResponse({ ok: true }))
+    handleTestApiKey({
+      apiKey: message.apiKey,
+      model: message.model,
+    })
+      .then((info) => sendResponse({ ok: true, modelUsed: info.modelUsed }))
       .catch((err) => sendResponse({ ok: false, error: sanitizeErrorMessage(err.message) }));
     return true;
   }
@@ -115,8 +119,9 @@ async function getConfig() {
  * Executes a call to the Gemini API securely.
  * Sends the API key via the "x-goog-api-key" header to avoid exposing keys in URL query params.
  */
-async function callGemini({ model, system, userText, parts, maxTokens, isJson = false, returnMeta = false }) {
-  const { apiKey } = await getConfig();
+async function callGemini({ model, system, userText = "", parts = null, maxTokens, isJson = false, returnMeta = false, apiKeyOverride = "" }) {
+  const { apiKey: storedApiKey } = await getConfig();
+  const apiKey = (apiKeyOverride && String(apiKeyOverride).trim()) || storedApiKey;
   if (!apiKey) {
     throw new Error("No Gemini API key set. Open JobFill settings to configure your key.");
   }
@@ -467,13 +472,26 @@ async function handleParseResumeToProfile(input) {
   return parsed;
 }
 
-async function handleTestApiKey() {
+async function handleTestApiKey(options = {}) {
+  const config = await getConfig();
+  const modelToUse =
+    (options && typeof options.model === "string" && options.model.trim()) ||
+    config.mappingModel ||
+    JOBFILL_DEFAULTS.MAPPING_MODEL;
+  const apiKeyOverride =
+    options && typeof options.apiKey === "string" && options.apiKey.trim()
+      ? options.apiKey.trim()
+      : "";
+
   await callGemini({
-    model: JOBFILL_DEFAULTS.MAPPING_MODEL,
+    model: modelToUse,
     system: "Reply with exactly one word: ok",
     userText: "ping",
     maxTokens: 10,
+    apiKeyOverride,
   });
+
+  return { modelUsed: modelToUse };
 }
 
 function jobfillParseJsonLoose(raw, throwOnError = false) {
@@ -533,21 +551,20 @@ async function getUserMemory() {
   return memory || {};
 }
 
-const JOBFILL_STOP_WORDS = new Set([
-  "the", "a", "an", "is", "are", "was", "were", "be", "been", "being",
-  "in", "on", "at", "to", "for", "of", "with", "by", "from", "up",
-  "about", "into", "over", "after", "your", "you", "my", "me", "our",
-  "we", "us", "this", "that", "these", "those", "and", "or", "but",
-  "if", "what", "which", "who", "whom", "how", "when", "where", "why",
-  "please", "enter", "select", "choose", "provide", "optional", "required"
-]);
+function _getRuleHelper(name) {
+  if (typeof globalThis !== "undefined" && typeof globalThis[name] === "function") {
+    return globalThis[name];
+  }
+  if (typeof _jobfillRules !== "undefined" && _jobfillRules && typeof _jobfillRules[name] === "function") {
+    return _jobfillRules[name];
+  }
+  return null;
+}
 
 function jobfillTokenize(text) {
-  return String(text || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w.length > 1 && !JOBFILL_STOP_WORDS.has(w));
+  const fn = _getRuleHelper("jobfillTokenize");
+  if (fn) return fn(text);
+  return String(text || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 1);
 }
 
 /**
@@ -555,28 +572,9 @@ function jobfillTokenize(text) {
  * Returns score > 0 only if there is meaningful overlap or phrase match.
  */
 function calculateQuestionSimilarity(queryTokens, queryText, memoryQuestion) {
-  const memLower = memoryQuestion.toLowerCase();
-  const memTokens = jobfillTokenize(memLower);
-  if (memTokens.length === 0 || queryTokens.length === 0) return 0;
-
-  // Exact phrase match
-  if (queryText.includes(memLower) || memLower.includes(queryText)) {
-    return 10.0;
-  }
-
-  // Token intersection
-  const querySet = new Set(queryTokens);
-  let intersection = 0;
-  for (const t of memTokens) {
-    if (querySet.has(t)) intersection++;
-  }
-
-  // Jaccard similarity
-  const unionSize = new Set([...queryTokens, ...memTokens]).size;
-  const jaccard = unionSize > 0 ? intersection / unionSize : 0;
-
-  // Score weighted by overlap
-  return intersection * 2.0 + jaccard * 5.0;
+  const fn = _getRuleHelper("jobfillCalculateQuestionSimilarity");
+  if (fn) return fn(queryTokens, queryText, memoryQuestion);
+  return 0;
 }
 
 /**
@@ -741,7 +739,7 @@ async function handleLogApplication(app) {
     role: isExplicitUpdate ? (app.role || previous.role || "Job Application") : ((previous && previous.role && previous.role !== "Job Application" ? previous.role : app.role) || "Job Application"),
     jobUrl: (isExplicitUpdate ? app.jobUrl : (app.jobUrl || (previous && previous.jobUrl))) || "",
     appliedDate: isExplicitUpdate ? (app.appliedDate || previous.appliedDate || incomingDate) : ((previous && previous.appliedDate) || incomingDate),
-    status: isExplicitUpdate ? (app.status || previous.status || "Applied") : ((previous && previous.status) || app.status || "Applied"),
+    status: isExplicitUpdate ? (app.status || previous.status || "Draft") : ((previous && previous.status) || app.status || "Draft"),
     selectedResume: app.selectedResume || (previous && previous.selectedResume) || "",
     salary: isExplicitUpdate ? (app.salary ?? previous.salary ?? "") : ((previous && previous.salary) || app.salary || ""),
     notes: isExplicitUpdate ? (app.notes ?? previous.notes ?? "") : ((previous && previous.notes) || app.notes || ""),
@@ -830,6 +828,7 @@ if (typeof module !== "undefined" && module.exports) {
     sanitizeErrorMessage,
     jobfillParseJsonLoose,
     handleParseResumeToProfile,
+    handleTestApiKey,
     rankResumes,
     normalizeJobUrl,
     handleLogApplication,

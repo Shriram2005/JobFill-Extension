@@ -102,6 +102,7 @@ const confirmImportMergeBtn = document.getElementById("confirmImportMergeBtn");
 
 // Application Tracker Elements
 const totalAppsMetric = document.getElementById("totalAppsMetric");
+const draftAppsMetric = document.getElementById("draftAppsMetric");
 const appliedAppsMetric = document.getElementById("appliedAppsMetric");
 const interviewingAppsMetric = document.getElementById("interviewingAppsMetric");
 const offeredAppsMetric = document.getElementById("offeredAppsMetric");
@@ -376,10 +377,15 @@ testKeyBtn.addEventListener("click", async () => {
   setStatus(keyStatus, "Testing...", "");
 
   try {
-    const res = await chrome.runtime.sendMessage({ action: "testApiKey" });
+    const res = await chrome.runtime.sendMessage({
+      action: "testApiKey",
+      apiKey: key,
+      model: mappingModelInput.value.trim(),
+    });
     if (res && res.ok) {
-      setStatus(keyStatus, "Connection verified ✓", "ok");
-      showToast("Gemini API connection successful");
+      const modelLabel = res.modelUsed ? ` (${res.modelUsed})` : "";
+      setStatus(keyStatus, `Connection verified${modelLabel} ✓`, "ok");
+      showToast(`Gemini API connection successful${modelLabel}`);
     } else {
       setStatus(keyStatus, `Error: ${res?.error || "Connection failed"}`, "error");
     }
@@ -1347,6 +1353,7 @@ function renderApplications(list) {
 
 function updateTrackerMetrics(list) {
   totalAppsMetric.textContent = list.length;
+  if (draftAppsMetric) draftAppsMetric.textContent = list.filter((a) => a.status === "Draft").length;
   appliedAppsMetric.textContent = list.filter((a) => a.status === "Applied").length;
   interviewingAppsMetric.textContent = list.filter((a) => a.status === "Interviewing").length;
   offeredAppsMetric.textContent = list.filter((a) => a.status === "Offered").length;
@@ -1394,6 +1401,7 @@ function filterAndRenderApps() {
       <td style="color: var(--text-muted);">${dateStr}</td>
       <td>
         <select class="status-badge ${statusClass} app-status-select" data-id="${app.id}" style="border: none; cursor: pointer; outline: none; background: transparent;">
+          <option value="Draft" ${app.status === "Draft" ? "selected" : ""}>Draft</option>
           <option value="Applied" ${app.status === "Applied" ? "selected" : ""}>Applied</option>
           <option value="Interviewing" ${app.status === "Interviewing" ? "selected" : ""}>Interviewing</option>
           <option value="Offered" ${app.status === "Offered" ? "selected" : ""}>Offered</option>
@@ -1403,7 +1411,8 @@ function filterAndRenderApps() {
       </td>
       <td style="color: var(--text-muted);">${followUpStr}</td>
       <td>
-        <div style="display: flex; gap: 8px;">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          ${app.status === "Draft" ? `<button class="btn-solid mark-applied-btn" data-id="${app.id}" style="padding: 2px 8px; font-size: 11px;">Mark Applied</button>` : ""}
           <button class="btn-subtle edit-app-btn" data-id="${app.id}" style="padding: 2px 8px; font-size: 11px;">Edit</button>
           <button class="btn-subtle text-danger delete-app-btn" data-id="${app.id}" style="padding: 2px 8px; font-size: 11px;">Delete</button>
         </div>
@@ -1421,6 +1430,15 @@ function filterAndRenderApps() {
         if (!await writeTracker({ action: "logApplication", application: { id, status: newStatus } })) return;
         showToast(`Status updated to ${newStatus}`);
       }
+    });
+  });
+
+  appsTableBody.querySelectorAll(".mark-applied-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-id");
+      const today = new Date().toISOString().split("T")[0];
+      if (!await writeTracker({ action: "logApplication", application: { id, status: "Applied", appliedDate: today } })) return;
+      showToast("Marked as Applied ✓");
     });
   });
 
@@ -1725,10 +1743,19 @@ function renderResumes(list) {
       const idx = e.target.getAttribute("data-idx");
       const r = resumes[idx];
       if (r && r.data) {
-        const win = window.open();
-        win.document.write(
-          `<iframe src="${r.data}" frameborder="0" style="border:0; top:0; left:0; bottom:0; right:0; width:100%; height:100%;" allowfullscreen></iframe>`
-        );
+        try {
+          const parts = String(r.data).split(",");
+          const mime = parts[0].split(":")[1]?.split(";")[0] || "application/pdf";
+          const bytes = atob(parts[1] || "");
+          const arr = new Uint8Array(bytes.length);
+          for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
+          const blob = new Blob([arr], { type: mime });
+          const blobUrl = URL.createObjectURL(blob);
+          window.open(blobUrl, "_blank", "noopener");
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        } catch (_) {
+          showToast("Could not preview this resume PDF");
+        }
       }
     });
   });

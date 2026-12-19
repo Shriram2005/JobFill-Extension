@@ -601,6 +601,47 @@ it("ranks resumes from posting evidence and explains ties", () => {
   assert.match(background.rankResumes(resumes, "Nurse")[0].explanation, /no matching/i);
 });
 
+// 16b. Direct Local Memory Matching (BEFORE Gemini) Tests
+it("matches saved memory locally with exact/high-confidence match and guards negations & sensitive fields", () => {
+  const memory = {
+    "what are your salary expectations": { answer: "$150,000 base" },
+    "are you willing to relocate to san francisco": { answer: "Yes, already local" },
+    "preferred work arrangement": { answer: "Remote" },
+  };
+
+  const exact = rules.jobfillMatchMemory(
+    { id: "m1", matchType: "text", label: "What are your salary expectations?" },
+    memory
+  );
+  assert.ok(exact);
+  assert.strictEqual(exact.answer, "$150,000 base");
+
+  const negation = rules.jobfillMatchMemory(
+    { id: "m2", matchType: "text", label: "Are you NOT willing to relocate to San Francisco?" },
+    memory
+  );
+  assert.strictEqual(negation, null, "Must refuse local fill when negation mismatches");
+
+  const sensitive = rules.jobfillMatchMemory(
+    { id: "m3", matchType: "text", label: "Account password" },
+    { "account password": { answer: "secret123" } }
+  );
+  assert.strictEqual(sensitive, null, "Must never autofill sensitive fields from memory");
+
+  const badSelect = rules.jobfillMatchMemory(
+    { id: "m4", matchType: "select", label: "Preferred work arrangement", options: ["On-site", "Hybrid"] },
+    memory
+  );
+  assert.strictEqual(badSelect, null, "Must not return select answer not present in options");
+
+  const goodSelect = rules.jobfillMatchMemory(
+    { id: "m5", matchType: "select", label: "Preferred work arrangement", options: ["On-site", "Remote"] },
+    memory
+  );
+  assert.ok(goodSelect);
+  assert.strictEqual(goodSelect.answer, "Remote");
+});
+
 // 17. Application Tracker Deduplication & Auto-Logging Tests
 it("should normalize job URLs by stripping tracking params, www, /apply suffix, and trailing slashes", () => {
   const u1 = background.normalizeJobUrl("https://www.jobs.lever.co/acme/123/apply/?utm_source=linkedin&gh_src=abc");
@@ -626,6 +667,13 @@ it("should normalize job URLs by stripping tracking params, www, /apply suffix, 
       company: "Acme Corp",
       role: "Frontend Engineer",
       jobUrl: "https://boards.greenhouse.io/acme/jobs/123?utm_source=linkedin",
+      status: "Draft",
+    });
+
+    assert.strictEqual(first.status, "Draft", "Auto-logged application should start as Draft");
+
+    await background.handleLogApplication({
+      id: first.id,
       status: "Applied",
     });
 
@@ -639,12 +687,12 @@ it("should normalize job URLs by stripping tracking params, www, /apply suffix, 
       company: "Acme Corp",
       role: "Frontend Engineer",
       jobUrl: "https://boards.greenhouse.io/acme/jobs/123/?gh_src=123",
-      status: "Applied",
+      status: "Draft",
       selectedResume: "frontend-resume.pdf",
     });
 
     assert.strictEqual(second.id, first.id, "Should reuse existing application record");
-    assert.strictEqual(second.status, "Interviewing", "Should preserve user-updated status");
+    assert.strictEqual(second.status, "Interviewing", "Should preserve user-updated status and never downgrade to Draft");
     assert.strictEqual(second.notes, "Recruiter screen scheduled", "Should preserve user notes");
     assert.strictEqual(second.selectedResume, "frontend-resume.pdf", "Should attach resume on update");
     assert.strictEqual(store.jobfill_applications.length, 1, "Should not create duplicate entries");

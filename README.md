@@ -18,15 +18,16 @@ A privacy-focused Chrome Extension (Manifest V3) that intelligently auto-populat
 
 ## Key Features
 
-### 1. Zero-Cost Local Matching First
+### 1. Zero-Cost Local Matching First (Profile Rules + Saved Memory)
 - Standard fields (names, email, phone, address, graduation dates, GPA, current role/employer, LinkedIn, GitHub, portfolio, work authorization) are matched locally in `rules.js` before any network request.
 - Uses HTML5 autocomplete tokens and normalized label synonyms.
-- **Cost: $0.00 — 100% private and instant.**
+- Saved answers in **Memory** are also matched locally with strict precision (including negation and sensitive-field guards) **before** calling Gemini — so previously answered questions fill instantly at **$0.00**, even in Local Only mode.
 
-### 2. Built-in Job Application Tracker
-- Automatically logs or lets you track applications directly in your browser.
-- Dashboard metrics: Total Applications, Applied, Interviewing, Offered, and Rejected.
-- Filter by status, search by company or role, manage follow-up dates, and export records as CSV.
+### 2. Built-in Job Application Tracker (Draft → Applied Lifecycle)
+- Filled applications are automatically logged locally as **Draft** so abandoned forms never pollute your Applied count.
+- Promote a Draft to **Applied** with one click (**Mark Applied** on the on-page dock or in the tracker table), or automatically when a valid form submission / confirmation page is detected.
+- Re-filling a previously tracked application never downgrades its status.
+- Dashboard metrics: Total, Drafts, Applied, Interviewing, Offered, and Rejected, with search, status filtering, follow-up dates, and CSV export.
 
 ### 3. AI Cover Letter & Custom Question Generator
 - Draft answers to application questions, practice interview stories, revise existing text, or prepare cover letters.
@@ -39,10 +40,10 @@ A privacy-focused Chrome Extension (Manifest V3) that intelligently auto-populat
 - Review and confirm before merging into your active candidate profile.
 
 ### 5. Continual Learning Memory (with Sensitive Data Filter)
-- Observes questions and answers you manually fill on job forms.
-- Interactive confirmation modal lets you select which Q&A pairs to remember.
-- Sensitive credentials (passwords, SSNs, credit cards, PINs, bank accounts) are **strictly excluded** by default.
-- Uses relevance similarity thresholds so unrelated questions are never polluted with past answers.
+- Automatically observes and saves answers you manually enter or edit on scanned job forms (debounced on input/change/blur) so you don't have to retype recurring questions.
+- View, search, edit, test matches (using the exact same matcher as autofill), import/export, or delete entries anytime on the **Saved Answers** (`memory.html`) page.
+- Sensitive credentials (passwords, SSNs, credit cards, PINs, bank accounts, passports, driver's licenses) are **strictly excluded**.
+- Uses high-precision local matching for direct autofill and relevance thresholds for AI context so unrelated questions are never polluted with past answers.
 
 ### 6. Overwrite Protection & Instant Undo
 - Skips already-filled fields by default to prevent overwriting manual answers.
@@ -95,19 +96,30 @@ You can configure model IDs and test connection anytime in **Settings → AI Mod
 ## How to Use
 
 1. Navigate to any job application page (Greenhouse, Lever, Workday, Ashby, Taleo, LinkedIn, etc.).
-2. Click **Fill application** in the popup or press `Alt+Shift+F`.
+2. Click **Fill application** in the popup (which closes immediately so you can see the form) or press `Alt+Shift+F`.
 3. An on-page floating toolbar will display progress:
    - **Green outline**: Matched locally from your profile (no API call).
+   - **Teal outline**: Matched locally from your saved Memory (no API call).
    - **Blue outline**: Filled by Gemini AI.
    - **Orange outline**: Flagged for manual review (file uploads, missing profile details, or CAPTCHAs).
-4. Review all answers, click **Log application** to save to your tracker, and submit the application yourself.
+4. Review all answers, submit the application yourself, and click **Mark Applied** on the floating dock (or let submission/confirmation detection promote the **Draft** record automatically).
 
 ---
 
-## Testing
+## Testing & Static Checks
 
-Run the automated test suite locally:
+Install dev dependencies once (TypeScript + jsdom):
 ```bash
-node tests/jobfill.test.js
+npm install
 ```
-Validates local rule matching, memory relevance scoring, sensitive data redaction, profile minimization, and AI response validation.
+
+Run typechecking (`tsc --checkJs --noEmit`) plus unit and jsdom DOM integration tests:
+```bash
+npm run check
+```
+Or individually:
+```bash
+npm run typecheck
+npm test
+```
+Validates local rule matching, local memory matching before Gemini, sensitive data redaction, profile minimization, AI response validation, `Draft` → `Applied` tracker transitions, popup auto-close behavior, and DOM regressions (upload trigger label lookup and Escape handling).

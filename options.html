@@ -407,7 +407,11 @@
         <div class="metrics-grid">
           <div class="metric-card">
             <span class="metric-num" id="totalAppsMetric">0</span>
-            <span class="metric-label">Total Applications</span>
+            <span class="metric-label">Total</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-num" id="draftAppsMetric" style="color: #6b6447;">0</span>
+            <span class="metric-label">Drafts</span>
           </div>
           <div class="metric-card">
             <span class="metric-num" id="appliedAppsMetric" style="color: #246479;">0</span>
@@ -433,6 +437,7 @@
             <input type="text" id="trackerSearch" class="search-input" placeholder="Search company or title…" />
             <select id="trackerStatusFilter" class="select-filter">
               <option value="ALL">All Statuses</option>
+              <option value="Draft">Draft</option>
               <option value="Applied">Applied</option>
               <option value="Interviewing">Interviewing</option>
               <option value="Offered">Offered</option>
@@ -462,7 +467,7 @@
             <tbody id="appsTableBody">
               <tr>
                 <td colspan="6" style="text-align: center; color: var(--text-dim); padding: 30px;">
-                  No applications recorded yet. Click "+ New Application" or use "Log application" on a form.
+                  No applications recorded yet. Filled forms are saved here as Draft until you mark them Applied.
                 </td>
               </tr>
             </tbody>
@@ -726,6 +731,7 @@
           <div class="field">
             <label for="appStatus">Status</label>
             <select id="appStatus" class="select-filter" style="width: 100%;">
+              <option value="Draft">Draft</option>
               <option value="Applied">Applied</option>
               <option value="Interviewing">Interviewing</option>
               <option value="Offered">Offered</option>

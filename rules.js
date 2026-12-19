@@ -584,6 +584,268 @@ function jobfillFormatDate(val, matchType) {
   return s;
 }
 
+// ---------- Shared Local Memory Matching (Zero-Cost, Used by content.js, background.js, memory.js) ----------
+
+var JOBFILL_STOP_WORDS = new Set([
+  "the", "a", "an", "is", "are", "was", "were", "be", "been", "being",
+  "in", "on", "at", "to", "for", "of", "with", "by", "from", "up",
+  "about", "into", "over", "after", "your", "you", "my", "me", "our",
+  "we", "us", "this", "that", "these", "those", "and", "or", "but",
+  "if", "what", "which", "who", "whom", "how", "when", "where", "why",
+  "please", "enter", "select", "choose", "provide", "optional", "required"
+]);
+
+var JOBFILL_SENSITIVE_FIELD_PATTERNS = [
+  /pass(word|code)?/i,
+  /ssn|social\s*security/i,
+  /pin\b/i,
+  /cvv|cvc|security\s*code/i,
+  /credit\s*card|debit\s*card|card\s*number/i,
+  /bank\s*account|routing\s*number|iban/i,
+  /driver'?s?\s*license|passport/i,
+  /secret/i,
+];
+
+function jobfillIsSensitiveFieldLabel(labelOrName) {
+  const text = String(labelOrName || "").toLowerCase();
+  return JOBFILL_SENSITIVE_FIELD_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+function jobfillNormalizeQuestionKey(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[*:?!]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
+
+function jobfillTokenize(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !JOBFILL_STOP_WORDS.has(w));
+}
+
+/**
+ * Calculates relevance score between candidate question and memory question.
+ * Returns score > 0 only if there is meaningful overlap or phrase match.
+ */
+function jobfillCalculateQuestionSimilarity(queryTokens, queryText, memoryQuestion) {
+  const memLower = String(memoryQuestion || "").toLowerCase();
+  const memTokens = jobfillTokenize(memLower);
+  if (memTokens.length === 0 || queryTokens.length === 0) return 0;
+
+  // Exact phrase match
+  if (queryText.includes(memLower) || memLower.includes(queryText)) {
+    return 10.0;
+  }
+
+  // Token intersection
+  const querySet = new Set(queryTokens);
+  let intersection = 0;
+  for (const t of memTokens) {
+    if (querySet.has(t)) intersection++;
+  }
+
+  // Jaccard similarity
+  const unionSize = new Set([...queryTokens, ...memTokens]).size;
+  const jaccard = unionSize > 0 ? intersection / unionSize : 0;
+
+  // Score weighted by overlap
+  return intersection * 2.0 + jaccard * 5.0;
+}
+
+function jobfillHasNegationMismatch(a, b) {
+  const negRe = /\b(?:not|never|don'?t|do\s+not|cannot|can'?t|without|no\s+longer)\b/i;
+  return negRe.test(String(a || "")) !== negRe.test(String(b || ""));
+}
+
+/**
+ * Computes the best matching saved answer entry for a question string.
+ * Returns { question, data, score, jaccard, exact, isLocalSafe } or null.
+ */
+function jobfillFindBestMemoryEntry(query, memory) {
+  if (!query || !memory || typeof memory !== "object") return null;
+  const normQuery = jobfillNormalizeQuestionKey(query);
+  if (!normQuery || jobfillIsSensitiveFieldLabel(query)) return null;
+
+  const entries = Object.entries(memory).filter(
+    ([q, data]) => q && data && typeof data.answer === "string" && data.answer.trim() !== ""
+  );
+  if (entries.length === 0) return null;
+
+  const queryLower = normQuery;
+  const queryTokens = jobfillTokenize(queryLower);
+  const querySet = new Set(queryTokens);
+
+  let best = null;
+  for (const [memQuestion, data] of entries) {
+    const normMem = jobfillNormalizeQuestionKey(memQuestion);
+    if (!normMem) continue;
+    if (jobfillHasNegationMismatch(normQuery, normMem)) continue;
+
+    const exact = normMem === queryLower;
+    const memTokens = jobfillTokenize(normMem);
+    let intersection = 0;
+    for (const t of memTokens) {
+      if (querySet.has(t)) intersection++;
+    }
+    const unionSize = new Set([...queryTokens, ...memTokens]).size;
+    const jaccard = unionSize > 0 ? intersection / unionSize : 0;
+
+    const score = exact
+      ? 100.0
+      : jobfillCalculateQuestionSimilarity(queryTokens, queryLower, memQuestion);
+
+    // High-precision guard for local auto-fill (no LLM verification)
+    const isLocalSafe =
+      exact ||
+      (queryTokens.length >= 2 && memTokens.length >= 2 && jaccard >= 0.6 && intersection >= 2);
+
+    const candidate = {
+      question: memQuestion,
+      data,
+      answer: data.answer.trim(),
+      score,
+      jaccard,
+      exact,
+      isLocalSafe,
+    };
+
+    if (
+      !best ||
+      (candidate.isLocalSafe && !best.isLocalSafe) ||
+      (candidate.isLocalSafe === best.isLocalSafe &&
+        (candidate.score > best.score ||
+          (candidate.score === best.score && candidate.jaccard > best.jaccard)))
+    ) {
+      best = candidate;
+    }
+  }
+
+  return best && best.score > 0 ? best : null;
+}
+
+/**
+ * Matches a scanned form field against USER_MEMORY locally BEFORE calling Gemini.
+ * Strict precision: only returns a match when confident and compatible with the field widget.
+ * Returns { question, answer, option?, score, exact } or null.
+ */
+function jobfillMatchMemory(field, memory) {
+  if (!field || !memory || typeof memory !== "object") return null;
+  if (!JOBFILL_RULE_ELIGIBLE_TYPES.has(field.matchType) && field.matchType !== "radio-group" && field.matchType !== "combobox") {
+    return null;
+  }
+
+  const candidateLabels = [
+    field.groupQuestion,
+    field.label,
+    field.rawLabel,
+    field.placeholder,
+    field.name,
+  ]
+    .map((s) => String(s || "").trim())
+    .filter(Boolean);
+
+  if (candidateLabels.length === 0) return null;
+  if (candidateLabels.some((lbl) => jobfillIsSensitiveFieldLabel(lbl))) return null;
+
+  let bestMatch = null;
+  for (const label of candidateLabels) {
+    const match = jobfillFindBestMemoryEntry(label, memory);
+    if (!match || !match.isLocalSafe) continue;
+    if (!bestMatch || match.score > bestMatch.score) {
+      bestMatch = match;
+    }
+    if (bestMatch.exact) break;
+  }
+
+  if (!bestMatch) return null;
+  const rawAnswer = bestMatch.answer;
+  const ansLower = rawAnswer.toLowerCase();
+  const clean = (s) =>
+    String(s || "")
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, "");
+  const ansClean = clean(rawAnswer);
+
+  if (field.matchType === "radio-group") {
+    if (!Array.isArray(field.options) || field.options.length === 0) return null;
+    const isYes = /^(yes|true|y|1)$/i.test(rawAnswer);
+    const isNo = /^(no|false|n|0)$/i.test(rawAnswer);
+    const matchedOpt = field.options.find((opt) => {
+      const optLabel = String(opt.label || "").trim().toLowerCase();
+      const optVal = String(opt.value || "").trim().toLowerCase();
+      if (isYes) return /^(yes|true|y|1)$/i.test(optVal) || /^(yes|true|y|1)$/i.test(optLabel) || optLabel.startsWith("yes");
+      if (isNo) return /^(no|false|n|0)$/i.test(optVal) || /^(no|false|n|0)$/i.test(optLabel) || optLabel.startsWith("no");
+      return optLabel === ansLower || optVal === ansLower || (ansClean && clean(optLabel) === ansClean);
+    });
+    if (!matchedOpt) return null;
+    return {
+      question: bestMatch.question,
+      answer: rawAnswer,
+      option: matchedOpt,
+      score: bestMatch.score,
+      exact: bestMatch.exact,
+    };
+  }
+
+  if (field.matchType === "select" || field.matchType === "combobox") {
+    if (Array.isArray(field.options) && field.options.length > 0) {
+      const exactOpt = field.options.find((opt) => String(opt).trim().toLowerCase() === ansLower);
+      const normOpt = !exactOpt && ansClean
+        ? field.options.find((opt) => clean(opt) === ansClean)
+        : null;
+      const chosen = exactOpt || normOpt;
+      if (!chosen) return null;
+      return {
+        question: bestMatch.question,
+        answer: String(chosen),
+        score: bestMatch.score,
+        exact: bestMatch.exact,
+      };
+    }
+    if (field.matchType === "select") return null;
+  }
+
+  if (field.matchType === "checkbox") {
+    if (!/^(yes|true|y|1|agree)$/i.test(rawAnswer)) return null;
+    return {
+      question: bestMatch.question,
+      answer: "yes",
+      score: bestMatch.score,
+      exact: bestMatch.exact,
+    };
+  }
+
+  if (field.matchType === "date" || field.matchType === "month") {
+    const formatted = jobfillFormatDate(rawAnswer, field.matchType);
+    if (!formatted || (field.matchType === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(formatted)) || (field.matchType === "month" && !/^\d{4}-\d{2}$/.test(formatted))) {
+      return null;
+    }
+    return {
+      question: bestMatch.question,
+      answer: formatted,
+      score: bestMatch.score,
+      exact: bestMatch.exact,
+    };
+  }
+
+  if (field.maxLength && field.maxLength > 0 && rawAnswer.length > field.maxLength) {
+    return null;
+  }
+
+  return {
+    question: bestMatch.question,
+    answer: rawAnswer,
+    score: bestMatch.score,
+    exact: bestMatch.exact,
+  };
+}
+
 // Support Node.js testing environment if imported
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -596,6 +858,13 @@ if (typeof module !== "undefined" && module.exports) {
     jobfillMatchRadioGroup,
     jobfillFormatDate,
     JOBFILL_RULE_ELIGIBLE_TYPES,
+    JOBFILL_STOP_WORDS,
+    jobfillIsSensitiveFieldLabel,
+    jobfillNormalizeQuestionKey,
+    jobfillTokenize,
+    jobfillCalculateQuestionSimilarity,
+    jobfillFindBestMemoryEntry,
+    jobfillMatchMemory,
   };
 }
 

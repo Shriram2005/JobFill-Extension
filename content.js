@@ -3,13 +3,13 @@
 //
 // Key Principles:
 // - Never submits or applies automatically.
-// - Local rules execute first (0 API cost, instant, 100% private).
+// - Local rules AND local saved memory run first (0 API cost, instant, 100% private).
 // - Preserves existing values by default unless overwrite is enabled.
 // - Full Undo snapshot to restore all fields at any time.
 // - Verified field setting with DOM feedback.
 // - Autosave for new/edited learned answers (with sensitive data exclusion).
 // - Explicit confirmation for resume attachment.
-// - Quick logging to the built-in Application Tracker.
+// - Logs filled forms as "Draft" and promotes to "Applied" on Mark Applied or submission.
 
 var _global = typeof window !== "undefined" ? window : global;
 var _jobfillActiveBar = _global._jobfillActiveBar || null;
@@ -48,15 +48,17 @@ _global.jobfillRun = async function jobfillRun() {
       return;
     }
 
-    // 2. Fetch User Profile & Preferences
+    // 2. Fetch User Profile, Saved Memory & Preferences
     const stored = await chrome.storage.local.get([
       JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE,
+      JOBFILL_DEFAULTS.STORAGE_KEYS.USER_MEMORY,
       JOBFILL_DEFAULTS.STORAGE_KEYS.OVERWRITE_EXISTING,
       JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE_PHOTO,
       JOBFILL_DEFAULTS.STORAGE_KEYS.SHOW_REVIEW_POPOVERS,
     ]);
 
     const profile = stored[JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE];
+    const memory = stored[JOBFILL_DEFAULTS.STORAGE_KEYS.USER_MEMORY] || {};
     const overwriteExisting = Boolean(stored[JOBFILL_DEFAULTS.STORAGE_KEYS.OVERWRITE_EXISTING]);
     const profilePhoto = stored[JOBFILL_DEFAULTS.STORAGE_KEYS.PROFILE_PHOTO];
     const showReviewPopoversInitial = stored[JOBFILL_DEFAULTS.STORAGE_KEYS.SHOW_REVIEW_POPOVERS] !== false;
@@ -96,7 +98,7 @@ _global.jobfillRun = async function jobfillRun() {
     jobfillAttachEditListeners(fields);
 
     const compiledRules = jobfillBuildRules(profile);
-    const counts = { rule: 0, ai: 0, manual: 0, skipped: 0 };
+    const counts = { rule: 0, memory: 0, ai: 0, manual: 0, skipped: 0 };
     const leftoverShort = [];
     const leftoverEssay = [];
     const leftoverChoice = [];
@@ -245,8 +247,67 @@ _global.jobfillRun = async function jobfillRun() {
       }
     }
 
+    // Pass 1.5: Local Saved Memory Matching (0 API cost, instant — runs BEFORE Gemini)
+    const remainingShort = [];
+    const remainingChoice = [];
+    const remainingEssay = [];
+
+    const tryMemoryFill = async (field, fallbackList) => {
+      if (typeof jobfillMatchMemory !== "function" || !memory || Object.keys(memory).length === 0) {
+        fallbackList.push(field);
+        return;
+      }
+
+      if (field.matchType === "radio-group") {
+        const occupied = field.options.some((opt) =>
+          jobfillHasValue(jobfillFindElement(opt.id), "radio")
+        );
+        if (!overwriteExisting && occupied) {
+          counts.skipped++;
+          return;
+        }
+        const match = jobfillMatchMemory(field, memory);
+        if (match && match.option) {
+          const optEl = jobfillFindElement(match.option.id);
+          if (await jobfillChooseRadio(field, optEl)) {
+            jobfillMarkFilled({ id: match.option.id }, "memory");
+            counts.memory++;
+            return;
+          }
+        }
+        fallbackList.push(field);
+        return;
+      }
+
+      const el = jobfillFindElement(field.id);
+      if (!el) return;
+      if (!overwriteExisting && jobfillHasValue(el, field.matchType)) {
+        counts.skipped++;
+        return;
+      }
+
+      const match = jobfillMatchMemory(field, memory);
+      if (!match || !match.answer) {
+        fallbackList.push(field);
+        return;
+      }
+
+      jobfillSnapshotField(el, field.matchType);
+      const success = await jobfillFillField(field, match.answer);
+      if (success) {
+        jobfillMarkFilled(field, "memory");
+        counts.memory++;
+      } else {
+        fallbackList.push(field);
+      }
+    };
+
+    for (const field of leftoverShort) await tryMemoryFill(field, remainingShort);
+    for (const field of leftoverChoice) await tryMemoryFill(field, remainingChoice);
+    for (const field of leftoverEssay) await tryMemoryFill(field, remainingEssay);
+
     // Pass 2: Gemini Field Mapping (batched for remaining short + choice fields)
-    const mappingTargets = [...leftoverShort, ...leftoverChoice];
+    const mappingTargets = [...remainingShort, ...remainingChoice];
     if (mappingTargets.length > 0) {
       badge.setStatus(`AI mapping ${mappingTargets.length} field(s)…`);
       try {
@@ -344,15 +405,15 @@ _global.jobfillRun = async function jobfillRun() {
     }
 
     const jobContext =
-      leftoverEssay.length > 0 || leftoverResume.length > 0
+      remainingEssay.length > 0 || leftoverResume.length > 0
         ? jobfillExtractJobContext()
         : "";
 
     // Pass 3: Open-ended Written Answers (Gemini tailored responses drafted concurrently)
-    if (leftoverEssay.length > 0) {
-      badge.setStatus(`AI drafting ${leftoverEssay.length} answer(s) concurrently…`);
+    if (remainingEssay.length > 0) {
+      badge.setStatus(`AI drafting ${remainingEssay.length} answer(s) concurrently…`);
       await Promise.all(
-        leftoverEssay.map(async (field) => {
+        remainingEssay.map(async (field) => {
           try {
             const answer = await jobfillRequestWrittenAnswer(field, profile, jobContext);
             const el = jobfillFindElement(field.id);
@@ -425,6 +486,7 @@ _global.jobfillRun = async function jobfillRun() {
       title: document.title,
       date: new Date().toISOString(),
       filledByRule: counts.rule,
+      filledByMemory: counts.memory,
       filledByAI: counts.ai,
       needsManual: counts.manual,
       skipped: counts.skipped,
@@ -1083,7 +1145,7 @@ function jobfillFindVisibleUploadTrigger(fileInputEl) {
   // 1. Check for label[for="id"]
   if (fileInputEl.id) {
     try {
-      const lbl = el.getRootNode().querySelector(`label[for="${CSS.escape(fileInputEl.id)}"]`);
+      const lbl = fileInputEl.getRootNode().querySelector(`label[for="${CSS.escape(fileInputEl.id)}"]`);
       if (lbl && lbl.getBoundingClientRect().height > 0) return lbl;
     } catch (_) {}
   }
@@ -1112,10 +1174,15 @@ function jobfillMarkFilled(field, source) {
   const el = jobfillFindElement(field.id);
   if (!el) return;
   el.setAttribute("data-jobfill-filled", source);
-  const color = source === "rule" ? "#10b981" : "#3b82f6";
+  const color = source === "rule" ? "#10b981" : source === "memory" ? "#0d9488" : "#3b82f6";
   el.style.setProperty("outline", `1.5px solid ${color}`, "important");
   el.style.setProperty("outline-offset", "1px", "important");
-  el.title = source === "rule" ? "Filled by JobFill (Profile Match)" : "Filled by JobFill (AI)";
+  el.title =
+    source === "rule"
+      ? "Filled by JobFill (Profile Match)"
+      : source === "memory"
+      ? "Filled by JobFill (Saved Answer)"
+      : "Filled by JobFill (AI)";
   window._jobfillHighlightedElements.push(el);
 
   if (!el.getAttribute("data-jobfill-popover-bound")) {
@@ -1282,6 +1349,9 @@ function jobfillAttachEditListeners(fields) {
 }
 
 function jobfillIsSensitiveField(labelOrName) {
+  if (typeof jobfillIsSensitiveFieldLabel === "function") {
+    return jobfillIsSensitiveFieldLabel(labelOrName);
+  }
   const text = String(labelOrName || "").toLowerCase();
   const sensitivePatterns = [
     /pass(word|code)?/i,
@@ -1321,9 +1391,16 @@ function jobfillCreateBadge() {
         <div class="body">
           <div class="headline"><span class="signal" aria-hidden="true"></span><h2 id="status" role="status">Scanning form…</h2></div>
           <div class="metrics" id="metrics" hidden>
-            <div><b id="local">0</b>Profile</div><div><b id="ai">0</b>AI</div><div><b id="manual">0</b>To review</div>
+            <div><b id="local">0</b>Profile</div>
+            <div id="savedWrap" hidden><b id="saved">0</b>Saved</div>
+            <div><b id="ai">0</b>AI</div>
+            <div><b id="manual">0</b>To review</div>
           </div>
           <p id="kept" class="kept" hidden></p>
+          <div class="tracker-bar" id="trackerBar" hidden>
+            <span id="trackerText">Saved as Draft</span>
+            <button id="markAppliedBtn" class="tracker-btn" hidden>Mark Applied</button>
+          </div>
           <div class="task" id="attachment" hidden>
             <strong id="attachTitle"></strong><p id="filename"></p>
             <div class="row"><button id="attach" class="primary">Attach file</button><button id="skip">Skip</button></div>
@@ -1351,7 +1428,28 @@ function jobfillCreateBadge() {
     </section>
     <div class="notice" id="notice" role="status" hidden></div>`;
   shadow.append(root);
-  const ui = Object.fromEntries(Array.from(root.querySelectorAll("[id]"), el => [el.id, el]));
+  /**
+   * @type {{
+   *   float: HTMLElement, dock: HTMLElement, handle: HTMLElement,
+   *   min: HTMLButtonElement, close: HTMLButtonElement, status: HTMLElement,
+   *   metrics: HTMLElement, local: HTMLElement, savedWrap: HTMLElement,
+   *   saved: HTMLElement, ai: HTMLElement, manual: HTMLElement,
+   *   kept: HTMLElement, trackerBar: HTMLElement, trackerText: HTMLElement,
+   *   markAppliedBtn: HTMLButtonElement, attachment: HTMLElement,
+   *   attachTitle: HTMLElement, filename: HTMLElement,
+   *   attach: HTMLButtonElement, skip: HTMLButtonElement,
+   *   step: HTMLElement, stepTitle: HTMLElement,
+   *   fillStep: HTMLButtonElement, later: HTMLButtonElement,
+   *   inlineReview: HTMLElement, start: HTMLButtonElement,
+   *   tools: HTMLDetailsElement, undo: HTMLButtonElement,
+   *   hints: HTMLInputElement, pill: HTMLButtonElement, brief: HTMLElement,
+   *   review: HTMLElement, counter: HTMLElement, stop: HTMLButtonElement,
+   *   question: HTMLElement, reason: HTMLElement,
+   *   prev: HTMLButtonElement, next: HTMLButtonElement,
+   *   done: HTMLButtonElement, notice: HTMLElement
+   * }}
+   */
+  const ui = /** @type {any} */ (Object.fromEntries(Array.from(root.querySelectorAll("[id]"), el => [el.id, el])));
   const events = new AbortController();
   const attachments = [];
   let fields = [];
@@ -1360,7 +1458,10 @@ function jobfillCreateBadge() {
   let nextStep = null;
   let attachedResume = "";
   let loggedAppId = null;
+  let trackedStatus = null;
+  let pendingSubmitAt = 0;
   let loggingInFlight = false;
+  let submitWatcherBound = false;
   let noticeTimer;
   let position;
   let drag;
@@ -1387,12 +1488,15 @@ function jobfillCreateBadge() {
     const remaining = reviewList().length;
     ui.start.hidden = !remaining || !!current || attachments.length > 0 || !!nextStep;
     if (totals) {
-      const filled = totals.rule + totals.ai;
+      const filled = totals.rule + totals.memory + totals.ai;
       const title = remaining ? "Ready for review" : filled ? "Fill complete" : "No new fields filled";
       setStatus(title, remaining ? "review" : "done");
-      ui.local.textContent = totals.rule;
-      ui.ai.textContent = totals.ai;
-      ui.manual.textContent = remaining;
+      ui.local.textContent = String(totals.rule);
+      ui.savedWrap.hidden = totals.memory === 0;
+      ui.saved.textContent = String(totals.memory);
+      ui.metrics.dataset.cols = totals.memory > 0 ? "4" : "3";
+      ui.ai.textContent = String(totals.ai);
+      ui.manual.textContent = String(remaining);
       ui.brief.textContent = remaining ? remaining + " to review" : filled + " filled";
       ui.start.firstChild.textContent = "Review " + remaining + (remaining === 1 ? " field " : " fields ");
     }
@@ -1501,7 +1605,7 @@ function jobfillCreateBadge() {
   try { position = JSON.parse(sessionStorage.getItem("jobfill_dock_pos")); } catch {}
   if (!Number.isFinite(position?.top) || !Number.isFinite(position?.left)) position = null;
   ui.handle.onpointerdown = event => {
-    if (event.button !== 0 || event.target.closest("button")) return;
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return;
     const rect = ui.float.getBoundingClientRect();
     drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
     ui.handle.setPointerCapture(event.pointerId);
@@ -1523,7 +1627,7 @@ function jobfillCreateBadge() {
   window.addEventListener("resize", () => { positionDock(); positionReview(); }, { signal: events.signal });
   window.addEventListener("scroll", positionReview, { capture: true, passive: true, signal: events.signal });
   window.addEventListener("keydown", event => {
-    if (event.key === "Escape" && current && !ui.dialog.open) endReview();
+    if (event.key === "Escape" && current) endReview();
   }, { signal: events.signal });
 
   function queueAttachment(field, data, photo) {
@@ -1573,10 +1677,117 @@ function jobfillCreateBadge() {
     nextStep = null;
     totals = null;
     fields = [];
-    ui.kept.hidden = ui.metrics.hidden = ui.tools.hidden = ui.step.hidden = ui.start.hidden = ui.attachment.hidden = true;
+    ui.kept.hidden = ui.metrics.hidden = ui.tools.hidden = ui.step.hidden = ui.start.hidden = ui.attachment.hidden = ui.trackerBar.hidden = true;
     setStatus(count + (count === 1 ? " field restored" : " fields restored"), "done");
     ui.min.focus();
   };
+
+  function updateTrackerBar() {
+    if (!loggedAppId || !trackedStatus) {
+      ui.trackerBar.hidden = true;
+      return;
+    }
+    ui.trackerBar.hidden = false;
+    const isDraft = trackedStatus === "Draft";
+    ui.trackerText.textContent = isDraft ? "Draft in tracker" : `Tracked: ${trackedStatus}`;
+    ui.trackerBar.dataset.status = trackedStatus.toLowerCase();
+    ui.markAppliedBtn.hidden = !isDraft;
+    ui.markAppliedBtn.disabled = false;
+  }
+
+  async function promoteToApplied(reason = "manual") {
+    if (!loggedAppId || trackedStatus !== "Draft" || loggingInFlight) return false;
+    loggingInFlight = true;
+    ui.markAppliedBtn.disabled = true;
+    try {
+      const today = new Date().toISOString().split("T")[0];
+      const result = await chrome.runtime.sendMessage({
+        action: "logApplication",
+        application: {
+          id: loggedAppId,
+          status: "Applied",
+          appliedDate: today,
+        },
+      });
+      if (!result?.ok) {
+        ui.markAppliedBtn.disabled = false;
+        return false;
+      }
+      trackedStatus = result.application?.status || "Applied";
+      pendingSubmitAt = 0;
+      updateTrackerBar();
+      notify(
+        reason === "manual"
+          ? "Marked as Applied in tracker"
+          : "Submission detected — marked Applied"
+      );
+      return true;
+    } catch {
+      ui.markAppliedBtn.disabled = false;
+      return false;
+    } finally {
+      loggingInFlight = false;
+    }
+  }
+
+  ui.markAppliedBtn.onclick = () => {
+    promoteToApplied("manual");
+  };
+
+  function bindSubmitDetection() {
+    if (submitWatcherBound) return;
+    submitWatcherBound = true;
+
+    const checkConfirmation = () => {
+      if (!loggedAppId || trackedStatus !== "Draft") return;
+      if (jobfillDetectSubmissionConfirmation()) {
+        promoteToApplied("confirmation");
+      }
+    };
+
+    document.addEventListener(
+      "submit",
+      (event) => {
+        if (!loggedAppId || trackedStatus !== "Draft") return;
+        const form = event.target;
+        if (form instanceof HTMLFormElement && form.checkValidity && !form.checkValidity()) return;
+        pendingSubmitAt = Date.now();
+        if (!event.defaultPrevented) {
+          promoteToApplied("submit");
+        } else {
+          setTimeout(checkConfirmation, 1200);
+        }
+      },
+      { capture: true, signal: events.signal }
+    );
+
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (!loggedAppId || trackedStatus !== "Draft") return;
+        const target = event.target instanceof Element ? event.target.closest("button, input[type='submit']") : null;
+        if (!target || !jobfillIsSubmitControl(target)) return;
+        const form = target.closest("form");
+        if (form && form.checkValidity && !form.checkValidity()) return;
+        pendingSubmitAt = Date.now();
+        setTimeout(checkConfirmation, 1200);
+      },
+      { capture: true, passive: true, signal: events.signal }
+    );
+
+    const confirmObserver = new MutationObserver(() => {
+      if (!pendingSubmitAt || Date.now() - pendingSubmitAt > 30000) return;
+      checkConfirmation();
+    });
+    confirmObserver.observe(document.body || document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+    events.signal.addEventListener("abort", () => confirmObserver.disconnect(), { once: true });
+    window.addEventListener("popstate", checkConfirmation, { signal: events.signal });
+    window.addEventListener("hashchange", checkConfirmation, { signal: events.signal });
+  }
+
   async function syncApplicationLog() {
     if (loggingInFlight || !jobfillIsLikelyJobApplicationPage()) return;
 
@@ -1591,15 +1802,18 @@ function jobfillCreateBadge() {
       const result = await chrome.runtime.sendMessage({ action: "logApplication", application: payload });
       if (!result?.ok) return;
       if (result.application?.id) loggedAppId = result.application.id;
+      trackedStatus = result.application?.status || "Draft";
+      updateTrackerBar();
+      bindSubmitDetection();
 
-      if (isFirstLogOnPage) {
+      if (isFirstLogOnPage && trackedStatus === "Draft") {
         try {
           const toastKey = "jobfill_autolog_toast_count";
           const stored = await chrome.storage.local.get(toastKey);
           const count = Number(stored[toastKey] || 0);
           if (count < 3) {
             await chrome.storage.local.set({ [toastKey]: count + 1 });
-            notify("Application logged to Job Tracker");
+            notify("Saved as Draft in tracker");
           }
         } catch {}
       }
@@ -1616,13 +1830,17 @@ function jobfillCreateBadge() {
       if (!host.isConnected) return;
       fields = scannedFields;
       jobfillSetupMultiStepObserver(controller, fields, events.signal);
-      totals = { rule: counts.rule + pendingFileCounts.rule, ai: counts.ai + pendingFileCounts.ai };
+      totals = {
+        rule: counts.rule + pendingFileCounts.rule,
+        memory: counts.memory || 0,
+        ai: counts.ai + pendingFileCounts.ai,
+      };
       ui.metrics.hidden = ui.tools.hidden = false;
       ui.kept.hidden = !counts.skipped;
       ui.kept.textContent = counts.skipped + (counts.skipped === 1 ? " existing answer kept" : " existing answers kept");
       ui.undo.disabled = !window._jobfillSnapshot.size;
       refresh();
-      if (totals.rule + totals.ai > 0) {
+      if (totals.rule + totals.memory + totals.ai > 0) {
         syncApplicationLog();
       }
     },
@@ -1723,6 +1941,9 @@ function jobfillUndoFill() {
 // ---------- Memory Storage ----------
 
 function jobfillNormalizeQuestion(text) {
+  if (typeof jobfillNormalizeQuestionKey === "function") {
+    return jobfillNormalizeQuestionKey(text);
+  }
   return String(text || "")
     .toLowerCase()
     .replace(/[*:?!]/g, "")
@@ -1748,7 +1969,7 @@ async function jobfillSaveToMemory(newEntries) {
 
   const entries = Object.entries(memory);
   if (entries.length > JOBFILL_DEFAULTS.MAX_MEMORY_ENTRIES) {
-    entries.sort((a, b) => new Date(b[1].lastUsed) - new Date(a[1].lastUsed));
+    entries.sort((a, b) => new Date(b[1].lastUsed).getTime() - new Date(a[1].lastUsed).getTime());
     const trimmed = Object.fromEntries(entries.slice(0, JOBFILL_DEFAULTS.MAX_MEMORY_ENTRIES));
     await chrome.storage.local.set({ [key]: trimmed });
   } else {
@@ -1802,6 +2023,55 @@ function jobfillFormatSlug(slug) {
     .trim();
 }
 
+function jobfillIsSubmitControl(el) {
+  if (!el) return false;
+  const label = String(
+    el.getAttribute?.("aria-label") ||
+      (el.tagName === "INPUT" ? el.value : el.textContent) ||
+      ""
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    /\b(?:next|continue|save|back|previous|prev|cancel|close|review|preview|sign\s*in|log\s*in|login|register|search|filter|upload|attach|add|remove|delete|mark\s+applied)\b/i.test(
+      label
+    )
+  ) {
+    return false;
+  }
+  if (
+    /\b(?:submit(?:\s+application)?|send\s+application|complete\s+application|finish\s+application|apply\s+now)\b/i.test(
+      label
+    )
+  ) {
+    return true;
+  }
+  if (el.getAttribute?.("type") === "submit" && el.closest?.("form")) {
+    return true;
+  }
+  return false;
+}
+
+function jobfillDetectSubmissionConfirmation() {
+  const url = `${location.pathname} ${location.search}`.toLowerCase();
+  if (/\/(?:thank[-_]?you|confirmation|application[-_]?received|submitted|apply\/success)(?:\/|$|\?)/i.test(url)) {
+    return true;
+  }
+  const nodes = document.querySelectorAll(
+    "h1, h2, [role='alert'], [role='status'], [data-automation-id*='confirmation'], [data-automation-id*='thank']"
+  );
+  const confirmRe =
+    /(?:thank\s+you|thanks)\s+for\s+(?:applying|your\s+application)|application\s+(?:has\s+been\s+)?(?:submitted|received)|we\s+(?:have\s+)?received\s+your\s+application/i;
+  for (const node of nodes) {
+    if (node.closest?.("[data-jobfill-toolbar]")) continue;
+    const text = String(node.textContent || "").trim();
+    if (text.length > 0 && text.length < 300 && confirmRe.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function jobfillExtractAppInfo() {
   let company = "";
   let role = "";
@@ -1845,7 +2115,7 @@ function jobfillExtractAppInfo() {
 
   // Fallback to og:site_name only if it's not a generic ATS name
   if (!company) {
-    const ogCompany = (document.querySelector("meta[property='og:site_name']")?.content || "").trim();
+    const ogCompany = (document.querySelector("meta[property='og:site_name']")?.getAttribute("content") || "").trim();
     if (ogCompany && !genericAtsNames.test(ogCompany)) {
       company = ogCompany;
     }
@@ -1864,7 +2134,7 @@ function jobfillExtractAppInfo() {
     role: role || "Job Application",
     jobUrl: location.href,
     appliedDate: new Date().toISOString(),
-    status: "Applied",
+    status: "Draft",
   };
 }
 
@@ -1939,5 +2209,9 @@ if (typeof module !== "undefined" && module.exports) {
     jobfillNormalizeQuestion,
     jobfillIsSensitiveField,
     jobfillFindVisibleUploadTrigger,
+    jobfillCreateBadge,
+    jobfillExtractAppInfo,
+    jobfillIsSubmitControl,
+    jobfillDetectSubmissionConfirmation,
   };
 }
